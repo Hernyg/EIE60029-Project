@@ -7,22 +7,22 @@ Related work: [EIE-45](https://linear.app/eie60029-group-7/issue/EIE-45), [EIE-4
 
 ## Goal and constraints
 
-Choose the smallest practical system that supports the assignment and the four owners working independently. See the [assignment translation](../assignment-brief.en.md) and [original brief](../Pj-任务书.pdf). The brief requires a demonstrated network call between modules, but does not require four separately deployed services. It also requires meaningful tests, migrations, automated test deployment, approved production releases and rollback.
+Choose the smallest practical system that supports the assignment and the four owners working independently. See the [assignment translation](assignment-brief.en.md) and [original brief](Pj-任务书.pdf). The brief requires a demonstrated network call between modules, but does not require four separately deployed services. It also requires meaningful tests, migrations, automated test deployment, approved production releases and rollback.
 
-Python/FastAPI and behavior-first TDD are Herman's planning preferences from the current discussion. They have not been confirmed by all four team members. Existing module assignments come from the [kickoff plan](../kickoff.md); the required shared-layer ownership decision still needs its rationale and team agreement recorded separately.
+User decisions recorded on 25 October 2026 select Python/FastAPI, student-number/password login with future WeChat linking, and Herman as primary D owner; see [shared decisions](shared-decisions.md). Teacher/staff login identifiers, ownership rationale/support and team sign-off remain pending. Behaviour-first TDD is required by the project rules. Four services, PostgreSQL and Docker Compose remain proposals.
 
 ## Proposed structure
 
 | Area | Proposal | Reason |
 | --- | --- | --- |
 | Repository | One repository; implementation under `Project/`, planning under `Notes/` | Shared review and coordinated releases |
-| Backend | Four small Python/FastAPI services: M1, M2, M3 and D | Matches ownership and makes network integrations explicit |
+| Backend | Python/FastAPI selected; four services M1/M2/M3/D proposed | Matches ownership and makes network integrations explicit |
 | Frontend | One shared web application; framework to be agreed | A single user interface for the module workflows |
 | Storage | One PostgreSQL instance per environment, with separate schemas and restricted credentials for each module | Fewer database servers while enforcing ownership |
 | Runtime | Docker Compose for local development and team environments | Repeatable startup and deployment without orchestration infrastructure |
 | Delivery | Coordinate the four services as one release; CI tooling and hosting remain to be agreed | Meets the requirement to deploy all delivered modules together |
 
-Do not add a message broker, service discovery platform or Kubernetes to this baseline. Revisit only if a concrete requirement justifies the added work. Exact dependencies, versions, authentication mechanism, migration tooling and frontend framework are follow-up decisions, not implied by this proposal.
+Do not add a message broker, service discovery platform or Kubernetes to this baseline. Revisit only if a concrete requirement justifies the added work. Versions, session/security details, migration tooling and frontend framework remain open; the selected login direction is recorded above.
 
 ## Ownership and communication
 
@@ -53,9 +53,10 @@ Recommend reviewing four services first because the kickoff already organizes wo
 
 - All four review stack, deployment boundaries and shared-layer workload. Record the outcome, reasons, objections and actual sign-off; do not prefill consensus.
 - Each module owner supplies requirements and acceptance examples. Preserve mandatory department access, whole-hour reservations, configurable four-hour limit, daily room code and reminder/no-show timings.
+- Current behaviour is recorded in [M1](m1-seat-booking-requirements.md), [M2](m2-room-booking-requirements.md) and [M3](m3-repair-requirements.md); use those documents for student allowances/bans, teacher-only room applications and technician-confirmed repair cancellations. Unresolved items there remain open.
 - Herman coordinates identity, permissions and catalogue contracts; Javid produces availability contracts with Natalia and Ayman as consumers. Agree identifiers, time handling, errors, concurrency, retries/idempotency and recovery before implementing integrations.
 - Decide how classroom blocks and repairs affect existing bookings, notification failures and no-show records. Resolve M2 approval/timeout transitions and M3 escalation/acceptance policies explicitly.
 - Agree frontend ownership, hosting, CI checks and release coordination. No cloud access is needed to begin local work.
 - After agreement, implement a small authorized room-listing flow with tests, database setup, synthetic seeds and automated checks. Teammates can use agreed contract-based test doubles until D is available; these are not integration evidence.
 
-Application scaffolding, concrete API contracts and pipeline implementation are separate changes. Use the [requirements template](../requirements-template.md) and [project rules](../../AGENTS.md) to prepare those tasks.
+Application scaffolding, concrete API contracts and pipeline implementation are separate changes. Use the [requirements template](requirements-template.md) and [project rules](../AGENTS.md) to prepare those tasks.

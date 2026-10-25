@@ -2,15 +2,17 @@
 
 Status: **Worksheet — awaiting team answers and review**
 
-Meeting date: ____________________  
-Participants: ____________________  
-Notes maintained by: ____________________
+Updated 25 October 2026: user-selected policies are recorded in [M1](m1-seat-booking-requirements.md), [M2](m2-room-booking-requirements.md), [M3](m3-repair-requirements.md) and [shared decisions](shared-decisions.md). Those documents supersede older suggestions here; team review/sign-off remains pending.
+
+Meeting date: __________________  25.10.2026
+Participants: Javid Natalia Herman
+Notes maintained by:
 
 Use this during the team meeting. Check an item only after writing the answer and obtaining agreement from the affected owners. Suggestions are not decisions. For an unresolved item, record who will resolve it and which work it blocks.
 
 Start with section 1. Section 2 must be settled before implementing the affected feature; it need not delay unrelated foundation work. Section 3 must be settled before deployment. Link final decisions and acceptance criteria back to Linear and the requirement baseline.
 
-References: [assignment](assignment-brief.en.md), [architecture alternatives](decisions/architecture-proposal.md), [requirements template](requirements-template.md), [AGENTS.md](../AGENTS.md).
+References: [assignment](assignment-brief.en.md), [architecture alternatives](architecture-proposal.md), [requirements template](requirements-template.md), [AGENTS.md](../AGENTS.md).
 
 ## 1. Agree before the first implementation task
 
@@ -52,15 +54,15 @@ Existing kickoff assignment: Javid = M1; Natalia = M2; Ayman = M3; Herman = D an
 
 ### 1.3 Stack and deployment boundaries — EIE-45, EIE-46
 
-- [ ] Choose a common backend stack and runtime/dependency tooling.
+- [x] Choose a common backend stack and runtime/dependency tooling.
 
-Python/FastAPI is Herman's proposal, not recorded team consensus.
+Python/FastAPI is selected by the user. Versions, frontend, service boundaries, PostgreSQL and Docker Compose remain open/proposed; team sign-off is pending.
 
 **Backend and runtime version:** ____________________  
 **Dependency manager and lockfile approach:** ____________________  
 **Team experience / reasons for choice:** ____________________
 
-- [ ] Choose the service arrangement after reviewing the architecture alternatives.
+- [x] Choose the service arrangement after reviewing the architecture alternatives.
 
 Candidates: four services (M1/M2/M3/D), or fewer deployments with explicit module boundaries. A real module-to-module network call must remain demonstrable.
 
@@ -69,7 +71,7 @@ Candidates: four services (M1/M2/M3/D), or fewer deployments with explicit modul
 **Data owned by each module:** ____________________  
 **Permitted shared code and public-interface rules:** ____________________
 
-- [ ] Choose storage, migrations and local startup tooling.
+- [x] Choose storage, migrations and local startup tooling.
 
 Proposal: PostgreSQL with isolated module schemas and credentials; Docker Compose. Application implementation stays under `Project/`.
 
@@ -86,6 +88,8 @@ Proposal: PostgreSQL with isolated module schemas and credentials; Docker Compos
 ### 1.4 Minimum D contracts for the first flow — EIE-47, EIE-48
 
 - [ ] Agree how users authenticate and how the first permissions are enforced.
+
+Selected login: student number and password, with future verified WeChat linking for quick login. Teacher/staff identifiers, account provisioning, sessions and permission contracts remain open.
 
 **Login approach and synthetic test accounts:** ____________________  
 **Session/token handling and trusted identity source:** ____________________  
@@ -131,13 +135,19 @@ These decisions can be made while the first foundation is being built. Record ac
 
 Assignment constraints: department-owned rooms are limited to that department's students; bookings use whole-hour units with a configurable four-hour maximum; room-associated codes are displayed daily; reminders occur at T−15 and, if not checked in, T+10; after T+15 without check-in, cancel, release, notify and record a violation. Search/history/rebooking, operations views and power-outlet indicators are required.
 
-- [ ] Agree booking limits and cancellation behavior.
+- [x] Agree booking limits and cancellation behavior.
+
+Student policy: 1–4 whole-hour bookings starting at :00/:15/:30/:45, up to three days ahead; at most two active bookings and eight hours per rolling 24 hours, with no overlap. Completion frees a slot but used time remains charged until it ages out. Teacher seat exemptions remain open; teacher whole-room rules are in M2.
+
+
 
 **Booking window / active booking limit / back-to-back rules:** ____________________  
 **Cancellation and early-leave rules:** ____________________  
 **Missing department data and closed-room behavior:** ____________________
 
 - [ ] Agree check-in, scheduled-job boundaries and violations.
+
+Early checkout frees a slot and refunds unused time only. Checked-in bookings end automatically at expiry and charge full duration; unchecked-in bookings follow T+15 no-show cancellation. Three/six/nine marks in rolling 30 days trigger seven/14/30-day new-booking bans; detailed boundaries and cancellation accounting remain open.
 
 **Code rotation/display and allowed check-in window:** ____________________  
 **Exact cutoff/race behavior and restart handling:** ____________________  
@@ -154,6 +164,8 @@ Assignment constraints: department-owned rooms are limited to that department's 
 
 Multilevel approval and automatic timeout cancellation are required; a single-level flow must not replace the required multilevel behavior.
 
+Selected: only teachers apply; no added advance-window, minimum-notice, duration or application-count limits. Availability, hours, permissions, multilevel approval and timeout cancellation still apply. Approval roles, timeout duration and existing-seat conflicts remain open.
+
 - [ ] Agree applicants, approval stages and transitions.
 
 **Who may apply and eligibility checks:** ____________________  
@@ -166,6 +178,8 @@ Multilevel approval and automatic timeout cancellation are required; a single-le
 ### 2.3 M3 repair workflow — Ayman, EIE-53
 
 Reporting, dispatch, repair, timeout escalation, acceptance and evaluation are required. Under-repair room tickets remove all seats; restoration follows acceptance and must respect other active restrictions.
+
+Selected: one generic technician role. Original requester accepts/rejects completion; nonresponse leads to automatic acceptance after an undecided deadline. Technicians may cancel room/seat bookings after a conflict warning and explicit confirmation, and choose whether occupants leave or remain. New bookings are always blocked from repair start until acceptance.
 
 - [ ] Agree ticket states and authorized transitions.
 
