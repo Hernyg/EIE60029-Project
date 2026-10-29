@@ -11,5 +11,6 @@
 - [M3 repair system requirements](m3-repair-requirements.md): draft EIE-53 policies for repair roles, requester/automatic acceptance, rooms unavailable during repair, and technician-confirmed booking cancellations after a warning.
 - [M2 whole-room booking requirements](m2-room-booking-requirements.md): concise EIE-52 requirements, acceptance checks and crucial unanswered policies.
 - [Shared decisions](shared-decisions.md): concise questions, owners and completion checks for D, architecture, integration and delivery outside module workflows.
+- [Shared foundation proposals](shared-foundation-proposals.md): Herman's EIE-60 setup, identity and catalogue proposals with illustrative API examples, pending team review.
 
 Keep course reference documents, meeting notes, plans and decision records in this folder. Application implementation belongs in [Project](../Project/README.md).
