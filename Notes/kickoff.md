@@ -13,7 +13,7 @@ Each of the four members owns one module; together they cover all four modules i
 | Ayman   | M3 Facilities repair tickets + Miniprogram frontend, check language.         | M3 → M1 seat take-down integration                       | M3 agent tools (report, check status, cancel)  |
 | Herman  | D Shared layer (RBAC, rooms and seats master data, notifications, audit log) | CI/CD pipeline, Docker, migration tooling                | DSH plugin shell and its pipeline step         |
 
-Everyone reviews merge requests outside their own module. Cross-module, shared-layer and schema changes need at least two approvals.
+Everyone reviews merge requests outside their own module. All changes to main require approval from at least one other team member.
 
 ## Shared-layer decision record (draft)
 
@@ -166,12 +166,25 @@ One repository; Python/FastAPI selected. Four services, PostgreSQL and Docker Co
 
 **Git rules**
 
-- Use task branches and PRs; agent-created branches default to `codex/<short-task-name>`. Human acceptance is required before committing AI-generated changes.
-- Every change goes through a merge request with passing tests and one reviewer (two for D, schema or cross-module changes)
+- Keep one shared `main` with the latest reviewed code and documents. Do not push code or documentation changes directly to main, including as an administrator. Changes reach main by merging a reviewed pull request (PR, also called a merge request).
+- Use short-lived task branches named `feature/<issue>-<short-name>`, `fix/<issue>-<short-name>`, `docs/<issue>-<short-name>` or `chore/<issue>-<short-name>`, whether created by a human or an agent. Use actual task/requirement IDs, not invented ones; if none exists, reference the assignment section in the plan and use `<type>/<short-name>` until an ID is assigned. Do not use agent-name prefixes. Follow explicitly requested branch names.
+- Reuse the same branch when continuing a task across chats or editing sessions. Batch related documentation edits into one small PR. Read-only work needs no branch. Avoid permanent personal/module branches or a `develop` branch unless the team decides otherwise.
+- Human acceptance is required before committing AI-generated changes. This inspection before committing does not replace teammate review of the PR.
+- Before merging any PR, obtain a recorded approval from at least one other team member. This includes D/shared-layer, schema and cross-module changes; no second approval is required. Choose an affected owner or API consumer as reviewer where relevant. Authors cannot provide their own required approval. Obtain approval of the updated diff after further changes, and resolve feedback before merging.
+- Required checks must pass before merging. Use appropriate inspection for documentation; do not invent tests or claim checks that were not run. While GitHub's protection/rulesets are unavailable or disabled on the private repository, everyone, including admins, follows these rules manually. Missing enforcement does not waive review.
 - Commit messages start with the requirement ID: `M1-R03: add T+15 auto-cancel job`
 - Humans resolve merge conflicts; never let the AI merge
 - Keep AI-generated changes small enough to review; split large ones
 - Tag every production release (`v0.1.0`) and keep a CHANGELOG
+
+**From a task branch to main**
+
+1. Define the task's scope, constraints and acceptance criteria, referencing its task/requirement ID or assignment section. For a new task, start from the latest main; for ongoing work, reuse its branch and preserve unrelated changes.
+2. Make a small change and run appropriate checks. Inspect and accept AI-generated edits before committing.
+3. Commit and publish/push the task branch. Open a PR targeting main, explaining what changed, why, the relevant task/requirement, checks actually run and remaining limitations.
+4. Request another team member's review, choosing an affected owner or API consumer where relevant. The reviewer reads the description and changed files, checks verification evidence and records approval or requests changes. One other team member's approval is sufficient for every change type.
+5. Once approvals, feedback resolution and required checks are complete, the author or an administrator may merge the PR into main. Use GitHub's merge action rather than pushing the task changes directly to main.
+6. Delete the merged task branch, switch locally to main and pull the merged changes before starting another task.
 
 **Repository layout and project rules**
 
