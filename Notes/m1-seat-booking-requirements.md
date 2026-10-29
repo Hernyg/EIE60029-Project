@@ -1,7 +1,7 @@
 # M1 seat booking requirements
 
-- **Status:** Draft, 25 October 2026; implementation and verification evidence pending.
-- **Task / owner:** [EIE-51](https://linear.app/eie60029-group-7/issue/EIE-51) / Javid.
+- **Status:** Draft, 25 October 2026; updated 29 October 2026 with M1-R12 allowance accounting, allowance examples A1–A6 and proposed answers P-01–P-14 for the 29 October meeting. Proposals are **not agreed**; implementation and verification evidence pending.
+- **Task / owner:** [EIE-51](https://linear.app/eie60029-group-7/issue/EIE-51) / Javid. M2/M3 availability contract: [M1 availability contract proposal](m1-availability-contract-proposal.md) ([EIE-48](https://linear.app/eie60029-group-7/issue/EIE-48)).
 - **Sources:** [Project plan §2.1](implementation%20plan%20meeting.md), latest user policy (two active bookings and eight hours per rolling 24 hours), [assignment Appendix 1 and §2](assignment-brief.en.md). [Chinese brief](Pj-任务书.pdf) is authoritative.
 - **Reviewers:** Herman (D), Natalia (M2), Ayman (M3); review pending.
 
@@ -21,7 +21,7 @@
   - Completing a booking frees an active-booking slot but does not refund used hours. Used time in completed bookings remains counted until each portion is more than 24 hours old; early checkout immediately refunds only the unused portion.
   - Charged time stops counting as it falls outside the rolling window; there is no midnight reset. Forty-five minutes remaining cannot fund a booking, but if another 15 minutes ages out, a one-hour booking becomes possible, subject to other rules.
   - **Acceptance:** two otherwise eligible four-hour bookings succeed; a third active booking or a request exceeding remaining hours fails. Concurrent requests cannot bypass either limit; allowances remain separate by student.
-  - **Acceptance example:** after fully using 08:00–12:00 and 12:00–16:00 bookings, no allowance is restored at 16:00. At 09:00 the next day, the first hour has left the rolling window, allowing a new one-hour booking, subject to other reservations and rules.
+  - **Acceptance example:** after fully using 08:00–12:00 and 12:00–16:00 bookings, no allowance is restored at 16:00. At 09:00 the next day, the first hour has left the rolling window, allowing a new one-hour booking, subject to other reservations and rules. Under the proposed M1-R12 rule this remains true, and example A4 below states the exact boundary (the next day's 08:00 start is the earliest permitted).
 - **M1-R04 — Teachers** *(requested policy)*
   - Teachers have no booking limit; exactly which student limits are waived remains open.
   - **Acceptance:** agreed exemptions apply only to verified teachers; occupied seats, room restrictions and M2 approvals still apply.
@@ -51,6 +51,7 @@
   - Technicians may cancel affected room/seat bookings to proceed with repair after seeing a conflict warning and explicitly confirming. The room and all seats remain unavailable for new bookings until repair acceptance.
   - Use public interfaces; record source module and record ID; releasing one restriction preserves others.
   - **Acceptance:** real network flows enforce blocks; concurrent calls/retries cause no duplicate or unrelated releases; failures are visible.
+  - **Proposed contract:** [M1 availability contract proposal](m1-availability-contract-proposal.md), examples C1–C12; pending Natalia/Ayman/Herman review.
 - **M1-R11 — Escalating booking bans** *(requested policy; additional to assignment violation recording)*
   - Count a user's violation marks within a rolling 30-day window. Each no-show under M1-R07 records one mark.
   - Reaching three marks triggers a seven-day ban on creating new bookings; three more (six total in the window) triggers 14 days; three more (nine total) triggers 30 days.
@@ -58,20 +59,98 @@
   - Notify the user of the reason and ban expiry. Enforce the ban through the interface and direct booking requests, including rebooking.
   - **Acceptance:** marks 1–2 trigger no ban; marks 3, 6 and 9 trigger their respective durations when all required marks are within 30 days. Retried recording cannot duplicate a mark or restart a ban; new bookings are denied during the ban and become eligible after expiry, subject to other rules.
 
+## Allowance accounting — proposed 29 October 2026, pending review
+
+### M1-R12 — Allowance accounting
+
+*(Requested policy, refining M1-R03 and M1-R06; proposal by Javid, pending Herman and team review.)*
+
+- **Charged time.** Each booking contributes a charged interval:
+
+  | Booking state | Charged interval |
+  | --- | --- |
+  | Upcoming or checked-in | Whole booked interval (reserved) |
+  | Completed at its end | Whole booked interval |
+  | Early checkout at time *t* | Start to *t*, rounded **up** to the next whole minute |
+  | Cancelled by the student before start | Nothing |
+  | Cancelled by the student after start, not checked in, before T+15 | Start to cancellation time, rounded up to the minute; no violation |
+  | No-show cancelled at T+15 (M1-R07) | Start to T+15 (15 minutes), plus one violation mark |
+  | Cancelled by M2/M3 restriction or D administration, not checked in | Nothing; no violation |
+  | Checked-in booking ended by a restriction (`checked_in_occupants: end`) | Start to end time, as early checkout; no violation |
+
+- **Rule.** A new booking `[s, e)` is accepted only if **every** 24-hour window `[x, x + 24h)` contains at most **480 charged minutes** of that student's bookings, counting the new booking. Intervals are half-open, so a booking ending 12:00 and one starting 12:00 do not overlap.
+- **Consequences.** The result does not depend on when the request is made: a booking two days ahead is checked against the windows around it, not against "now". There is no midnight reset; each charged minute stops counting exactly 24 hours after it occurred.
+- **Implementation note (not a contract):** the maximum over all windows occurs at a breakpoint, so it is sufficient to check windows starting at each charged interval's start or end, or 24 hours before one of them, within `[s − 24h, e)`.
+- **Error:** `409 ALLOWANCE_EXCEEDED`, with `details` = the earliest 24-hour window (minute precision) that has the highest total (`window_starts_at`, `minutes_in_window`, `limit_minutes: 480`).
+- **Concurrency:** booking creation for one student is serialised (e.g. a row lock on that student's allowance record in the same transaction as the insert), so simultaneous requests cannot together exceed the two-active or 480-minute limits.
+- **Check order** (first failure returned): ban (`BOOKING_BANNED`) → validation (`INVALID_DURATION`, `INVALID_START_TIME`, `OUTSIDE_BOOKING_WINDOW`, `OUTSIDE_OPENING_HOURS`) → eligibility (`DEPARTMENT_NOT_ALLOWED`, `DEPARTMENT_UNKNOWN`) → `BOOKING_OVERLAP` (own bookings) → `ACTIVE_BOOKING_LIMIT` → `ALLOWANCE_EXCEEDED` → seat (`SEAT_RESTRICTED`, `SEAT_UNAVAILABLE`).
+- **Retries:** `POST /api/v1/bookings` accepts an `Idempotency-Key` header (frontend and conversational agent). The same key and body return the original `201` result as `200`; the same key with a different body returns `409 IDEMPOTENCY_MISMATCH`.
+- **Acceptance:** examples A1–A6 below.
+
+Alternative considered: measure allowance only in the 24 hours before the request time. It is simpler to explain but lets future bookings escape the limit, and the same booking could succeed or fail depending on when it is requested. Not proposed.
+
+### Allowance examples A1–A6
+
+Common assumptions: student S (synthetic); D = Tuesday 3 November 2026; Asia/Shanghai; the room is open 07:00–23:00 every day; seats are free and unrestricted, and S is eligible, not banned and within the three-day window unless stated. "201" means the booking is created; every "409" creates nothing and changes no allowance.
+
+| # | Given | When | Then |
+| --- | --- | --- | --- |
+| **A1** — future bookings and active slots | Now D 07:00. S holds no bookings | S books D 08:00–12:00, then D 13:00–17:00 | Both `201`; 480 minutes reserved |
+| | A1 bookings upcoming | S requests D+1 09:00–10:00 | `409 ACTIVE_BOOKING_LIMIT` |
+| **A2** — future windows, boundaries | S completed D 10:00–14:00 and D 15:00–19:00 (480 min). Now D 20:00 | S requests D+1 09:00–10:00 | `409 ALLOWANCE_EXCEEDED`, window D 10:00–D+1 10:00 holds 540 min |
+| | Same | S requests D+1 09:45–10:45 | `409 ALLOWANCE_EXCEEDED`, window D 10:00–D+1 10:00 holds 495 min |
+| | Same | S requests D+1 10:00–11:00 | `201`; the highest window holds exactly 480 min |
+| | D+1 10:00–11:00 booked | S requests D+2 09:00–13:00 | `201`; every window touching it starts after D+1 09:00, so D's hours no longer count (highest 300 min). S now has two active bookings |
+| **A3** — early checkout | Now D 07:00. S holds D 08:00–12:00 and D 13:00–17:00 | S requests D 18:00–19:00 | `409 ACTIVE_BOOKING_LIMIT` |
+| | S checked in to the first booking | S checks out at D 10:00:00 | `200`; charged 08:00–10:00; 120 min returned; one active slot freed |
+| | After that checkout | S requests D 18:00–20:00 | `201`; window D 08:00–D+1 08:00 holds 480 min |
+| | After that checkout (instead of the previous row) | S requests D 18:00–21:00 | `409 ALLOWANCE_EXCEEDED`, 540 min |
+| | Checkout already done | S repeats the checkout | `200` with the same result; no further time returned; charged time unchanged |
+| | Variant: checkout at D 10:07:20 | S requests D 18:00–20:00 | `409 ALLOWANCE_EXCEEDED`, 488 min (charged 08:00–10:08); D 18:00–19:00 → `201` |
+| **A4** — completed hours ageing | S completed D 08:00–12:00 and D 12:00–16:00 (back-to-back, P-04) | At D 16:00 S requests D 16:00–17:00 | `409 ALLOWANCE_EXCEEDED`, window D−1 17:00–D 17:00 holds 540 min |
+| | Same | S requests D+1 07:45–08:45 | `409 ALLOWANCE_EXCEEDED`, 495 min |
+| | Same | S requests D+1 08:00–09:00, or D+1 08:00–12:00 | `201` for either; each 24-hour window holds at most 480 min. D+1 09:00–10:00 (existing M1-R03 example) also `201` |
+| **A5** — concurrent requests | S completed D 08:00–12:00. Now D 12:30 | S sends D 13:00–17:00 (seat A) and D 18:00–22:00 (seat B) simultaneously | Exactly one `201`; the other `409 ALLOWANCE_EXCEEDED` (720 min). Either alone would succeed |
+| | Students S and T free | Both request seat A, D 14:00–15:00 simultaneously | Exactly one `201`; the other `409 SEAT_UNAVAILABLE` |
+| | S's request timed out client-side | Agent retries with the same `Idempotency-Key` | `200` with the original booking; one booking exists |
+| **A6** — cancellations and no-shows | S holds D 14:00–16:00 | S cancels at D 12:00 | `200`; 0 min charged; slot freed |
+| | Same, not checked in | S cancels at D 14:05 | `200`; charged 14:00–14:05; no violation |
+| | Same, not checked in | No check-in by D 14:15 | Booking cancelled at 14:15; charged 14:00–14:15; one violation; notification sent (M1-R07) |
+| | Same, upcoming | M3 restriction cancels it at D 13:00 (contract C6) | Cancelled with cause `M3_REPAIR`; 0 min charged; no violation |
+
+## Proposed answers for remaining M1 rules — 29 October 2026, pending review
+
+Proposed by Javid for discussion. A proposal becomes a requirement only after the reviewers named below agree; record outcomes here.
+
+| ID | Question | Proposed answer | Reason | Review |
+| --- | --- | --- | --- | --- |
+| P-01 | Advance window | Start must be at or after now and no more than 72 hours after the request (rolling), not a calendar-day count | Slots open gradually, avoiding a rush at midnight for popular seats | Javid/Herman |
+| P-02 | Time zone and precision | Schedules in `Asia/Shanghai`; store UTC; RFC 3339 with offset in APIs; allowance measured in whole minutes | Matches the D catalogue proposal; one rule for all modules (SH-05) | Herman + consumers |
+| P-03 | Cross-midnight | A booking must fit in one opening interval of one day; no booking crosses closing time or midnight | D proposes one interval per weekday, with overnight hours deferred | Javid/Herman |
+| P-04 | Back-to-back bookings | Allowed, as separate bookings (each ≤ 4 h) subject to the two-active and 480-minute limits; e.g. 08:00–12:00 then 12:00–16:00 | Already assumed by the M1-R03 example; the 480-minute cap limits continuous use. Fatigue/fairness to be noted in the ethics evidence | Team |
+| P-05 | Teacher exemptions | Teachers are exempt from the two-active-booking and 480-minute limits only. They keep the 4-hour per-booking maximum, the 72-hour window, no overlapping bookings, opening hours, restrictions, department rules for department rooms, and bans | Answers "no booking limit" without letting one account hold seats indefinitely | Javid/Natalia/Herman |
+| P-06 | Check-in window | Check-in from T−10 minutes until T+15 (exclusive). The check-in endpoint enforces the cutoff itself; the no-show job uses a conditional update (`upcoming` → `no_show`) so check-in and no-show produce exactly one outcome | Avoids depending on job timing; restart-safe | Javid/Herman |
+| P-07 | Room code | One code per room per day, rotating at 00:00 Asia/Shanghai; previous day's code rejected. Shown on a room display page with a display-only credential (QR for WeChat). Code format and display owner open | No grace period needed because bookings do not cross midnight (P-03) | Herman/frontend owner |
+| P-08 | Reminders after restart or late booking | Jobs work from stored state and are idempotent per booking and reminder type. No T−15 reminder if the booking is created after T−15 (the confirmation replaces it). T+10 reminder only if sent before T+15. A missed no-show is processed late with the original T+15 as its time | Restarts cannot duplicate or lose actions | Javid/Herman |
+| P-09 | Voluntary cancellation | Allowed until T+15 if not checked in; charged per M1-R12. After check-in, use checkout | Releasing seats early is the aim; no penalty for informing early | Javid |
+| P-10 | Missing department data | Department-owned rooms deny students with no recorded department (`DEPARTMENT_UNKNOWN`); university-wide rooms unaffected | Fail closed; never trust a client-supplied department | Herman |
+| P-11 | Configuration changes | Changes to duration limit, opening hours or allowance apply to new bookings only. Existing bookings that no longer fit are listed to the administrator; cancelling them uses the D deactivation flow (no violation) | Students keep what they were granted | Herman |
+| P-12 | Ban details (M1-R11) | Ban starts when the threshold mark is recorded. A new ban while banned extends the end to the later of the two ends (no stacking). Existing bookings are kept. Beyond nine marks, every further three marks in the window give 30 days. If marks expire and the count reaches a threshold again, the ban applies again. An operations administrator may void a mark with a reason (audited); a ban is lifted if its triggering threshold is no longer met | Clear, predictable boundaries; a correction route for mistaken no-shows | Javid/Herman |
+| P-13 | Visibility and retention | Students see their own history, marks and bans; operations administrators see per-room statistics and individual records only within their scope. Violation marks retained until the end of the semester, then anonymised. Retention to be confirmed in SH-06 | Data minimisation; appeals need records for a period | Herman |
+| P-14 | Rebooking when the seat is taken; statistics | Rebooking shows the reason the seat is unavailable and suggests free seats in the same room with the same outlet type. Statistics per room and seat per day: utilisation = checked-in minutes ÷ open minutes, no-show rate, cancellation rate | Covers Appendix 1 items 5 and 6 with observable outputs | Javid; Herman for admin scope |
+
 ## Decisions still open
 
 - **Assignment interpretation:** whole-hour units apply to duration; quarter-hour start times are the requested team policy. The assignment does not explicitly restrict start times to :00.
-
-- **Javid/Herman:** three-day advance window (calendar days versus rolling 72 hours), time zone, cross-midnight and back-to-back bookings. Define exact rolling-window boundaries, how future bookings reserve allowance across windows, and time-accounting precision/rounding.
-- **Javid/Natalia/Herman:** exact teacher exemptions and seat versus classroom eligibility.
-- **Javid:** cancellation rules and allowance treatment for voluntary cancellation, no-shows and technician cancellations; ended/cancelled bookings no longer occupy an active-booking slot.
-- **Javid/Herman:** check-in window, code rotation/display, cutoff races/restart handling, late-created reminders and missing department data.
-- **Javid/Herman:** configuration effects on existing bookings, statistics, history/violation visibility and retention, appeals and notification recovery.
-- **Javid/Herman:** ban start/expiry boundaries, replacement versus extension of an active ban, existing-booking treatment, corrected/appealed marks, repeated threshold crossings as marks expire, and escalation beyond nine marks. Confirm role coverage with the teacher-exemption policy; do not assume teachers are exempt from bans.
-- **All owners:** public contracts, existing-booking treatment for classroom interventions, and notification/recovery details for technician-confirmed repair cancellations; see [M3 requirements](m3-repair-requirements.md).
+- **Javid/Herman:** agreement on M1-R12 and P-01–P-14; rounding direction for early checkout (proposed: up).
+- **Javid/Natalia/Herman:** teacher exemptions (P-05) and seat versus classroom eligibility.
+- **Javid/Natalia/Ayman:** contract questions in [§5 of the contract proposal](m1-availability-contract-proposal.md), including reject versus cancel for M2 approvals and whether M3 needs `keep`.
+- **Javid/Herman:** room-code format and display ownership (P-07); notification recovery and retention (SH-06).
+- **All owners:** existing-booking treatment for classroom interventions and notification/recovery details for technician-confirmed repair cancellations; see [M3 requirements](m3-repair-requirements.md).
 
 ## Verification and review
 
 - Planned: behaviour/permission/API tests; controllable-clock boundary tests; real database concurrency tests; real D/M2/M3 network tests; interface checks. No application tests run.
+- Planned for M1-R12: each A1–A6 row becomes an automated test with a controllable clock and real PostgreSQL; A5 runs truly concurrent requests. Deliberate-defect checks to record: closed instead of half-open windows (A4 08:00 row must fail), checking only the window before the request time (A2 rows must fail), removing the per-student lock (A5 must fail).
 - Review fair access, unlimited teacher usage, attendance privacy and mistaken no-show records with Javid/Herman and affected owners; responses pending.
 - Cross-module/shared changes require at least two approvals and consumer review. Human acceptance is required before committing.
