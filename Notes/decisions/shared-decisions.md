@@ -1,8 +1,8 @@
 # Shared decisions outside module workflows
 
 - **Status:** User decisions recorded on 25 October 2026; remaining answers and owner/team sign-off pending. Unselected proposals remain proposals.
-- **Coordinator:** Herman; all owners participate. Scope: D, architecture, integration and delivery; module policies stay in [M1](m1-seat-booking-requirements.md), [M2](m2-room-booking-requirements.md), [M3](m3-repair-requirements.md).
-- **Sources:** [Assignment §§2–7](assignment-brief.en.md), [project plan](implementation%20plan%20meeting.md), [architecture proposal](architecture-proposal.md), [project rules](../AGENTS.md). [Chinese brief](Pj-任务书.pdf) is authoritative.
+- **Coordinator:** Herman; all owners participate. Scope: D, architecture, integration and delivery; module policies stay in [M1](../requirements/m1-seat-booking.md), [M2](../requirements/m2-room-booking.md), [M3](../requirements/m3-repairs.md).
+- **Sources:** [Assignment §§2–7](../assignment/assignment-brief.en.md), [project plan](../meetings/implementation-plan.md), [architecture proposal](architecture-proposal.md), [project rules](../../AGENTS.md). [Chinese brief](../assignment/Pj-%E4%BB%BB%E5%8A%A1%E4%B9%A6.pdf) is authoritative.
 
 ## Answer before implementation
 

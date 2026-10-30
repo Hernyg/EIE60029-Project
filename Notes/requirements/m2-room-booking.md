@@ -2,8 +2,8 @@
 
 - **Status:** Draft, 25 October 2026; unanswered policies below block the affected features.
 - **Task / owner:** [EIE-52](https://linear.app/eie60029-group-7/issue/EIE-52) / Natalia. Review: Javid (M1), Herman (D), Ayman (M3), pending.
-- **Sources:** [Assignment §2](assignment-brief.en.md), [project plan §2.2](implementation%20plan%20meeting.md), user decisions on 25 October 2026. [Chinese brief](Pj-任务书.pdf) is authoritative.
-- **Scope:** whole-room applications and approvals; individual seat bookings remain in [M1](m1-seat-booking-requirements.md). M1 student limits do not automatically apply to M2.
+- **Sources:** [Assignment §2](../assignment/assignment-brief.en.md), [project plan §2.2](../meetings/implementation-plan.md), user decisions on 25 October 2026. [Chinese brief](../assignment/Pj-%E4%BB%BB%E5%8A%A1%E4%B9%A6.pdf) is authoritative.
+- **Scope:** whole-room applications and approvals; individual seat bookings remain in [M1](m1-seat-booking.md). M1 student limits do not automatically apply to M2.
 
 ## Requirements and acceptance
 
@@ -12,7 +12,7 @@
 - **M2-R03 — Timeout:** automatically cancel applications when approval times out. **Check:** expiry prevents later approval and releases any associated occupation; retries do not duplicate cancellation. Timeout per stage and exact boundary remain open.
 - **M2-R04 — Occupy/release:** final approval blocks every seat in the room for the reserved period through M1; rejection/timeout releases only this application's occupation. **Check:** real network calls enforce the block; other reservations/restrictions survive release; conflicts/failures cannot be reported as successful approval.
 - **M2-R05 — Status/withdrawal:** applicants query their own application and withdraw it; transition/withdrawal limits need agreement. **Check:** unauthorized access fails; allowed withdrawal releases its occupation; rejected withdrawal leaves state unchanged. Source: assignment §5's agent-operation examples.
-- **M2-R06 — Repair intervention:** no booking of rooms under repair until repair acceptance. Technicians may cancel affected room bookings after a conflict warning and explicit confirmation, per [M3](m3-repair-requirements.md). **Check:** repair blocks cannot be bypassed; confirmed cancellation is traceable and communicated; failed cancellations remain visible.
+- **M2-R06 — Repair intervention:** no booking of rooms under repair until repair acceptance. Technicians may cancel affected room bookings after a conflict warning and explicit confirmation, per [M3](m3-repairs.md). **Check:** repair blocks cannot be bypassed; confirmed cancellation is traceable and communicated; failed cancellations remain visible.
 
 ## Crucial questions
 

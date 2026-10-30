@@ -6,7 +6,7 @@
 
 This meeting proposal records Herman's answers for local setup, identity and the room/seat catalogue. It supplements the [shared decisions](shared-decisions.md) (SH-01–SH-09) and [architecture proposal](architecture-proposal.md); it does not replace the requirements baseline. The earlier web-frontend proposal differs from the Mini Program choice below. Reconcile those documents after team review rather than treating this as team consensus.
 
-Use the [assignment](assignment-brief.en.md) and existing [M1](m1-seat-booking-requirements.md), [M2](m2-room-booking-requirements.md) and [M3](m3-repair-requirements.md) requirements when reviewing. Unresolved policies in those documents remain open.
+Use the [assignment](../assignment/assignment-brief.en.md) and existing [M1](../requirements/m1-seat-booking.md), [M2](../requirements/m2-room-booking.md) and [M3](../requirements/m3-repairs.md) requirements when reviewing. Unresolved policies in those documents remain open.
 
 ## 1. Local development setup — SH-01, SH-02
 
@@ -198,7 +198,7 @@ Request ordering, idempotency, partially completed cancellations, recovery after
 - [ ] Update SH-01–SH-09 and the architecture proposal after agreement; retain unresolved items.
 - [ ] Choose the first implementation task with a requirement ID, owner, reviewer and observable acceptance criteria.
 
-Proposed verification for implementation: valid/invalid login; TA multi-role behavior; forced password change; seven-day session expiry and revocation; scoped permission denial; weekly closed-day handling; catalogue versus reservability distinction; deactivation cancellation/notification without no-shows; cross-service partial-failure recovery; empty-database migration replay and idempotent seeds. Follow behavior-first TDD and test effectiveness checks in [AGENTS.md](../AGENTS.md).
+Proposed verification for implementation: valid/invalid login; TA multi-role behavior; forced password change; seven-day session expiry and revocation; scoped permission denial; weekly closed-day handling; catalogue versus reservability distinction; deactivation cancellation/notification without no-shows; cross-service partial-failure recovery; empty-database migration replay and idempotent seeds. Follow behavior-first TDD and test effectiveness checks in [AGENTS.md](../../AGENTS.md).
 
 This change supplies proposals and illustrative examples only. No application, migration, endpoint or automated test has been implemented or executed by preparing this document.
 

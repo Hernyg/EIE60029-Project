@@ -2,7 +2,7 @@
 
 - **Status:** Draft, 25 October 2026; implementation and verification evidence pending.
 - **Task / owner:** [EIE-51](https://linear.app/eie60029-group-7/issue/EIE-51) / Javid.
-- **Sources:** [Project plan §2.1](implementation%20plan%20meeting.md), latest user policy (two active bookings and eight hours per rolling 24 hours), [assignment Appendix 1 and §2](assignment-brief.en.md). [Chinese brief](Pj-任务书.pdf) is authoritative.
+- **Sources:** [Project plan §2.1](../meetings/implementation-plan.md), latest user policy (two active bookings and eight hours per rolling 24 hours), [assignment Appendix 1 and §2](../assignment/assignment-brief.en.md). [Chinese brief](../assignment/Pj-%E4%BB%BB%E5%8A%A1%E4%B9%A6.pdf) is authoritative.
 - **Reviewers:** Herman (D), Natalia (M2), Ayman (M3); review pending.
 
 ## Booking rules
@@ -68,7 +68,7 @@
 - **Javid/Herman:** check-in window, code rotation/display, cutoff races/restart handling, late-created reminders and missing department data.
 - **Javid/Herman:** configuration effects on existing bookings, statistics, history/violation visibility and retention, appeals and notification recovery.
 - **Javid/Herman:** ban start/expiry boundaries, replacement versus extension of an active ban, existing-booking treatment, corrected/appealed marks, repeated threshold crossings as marks expire, and escalation beyond nine marks. Confirm role coverage with the teacher-exemption policy; do not assume teachers are exempt from bans.
-- **All owners:** public contracts, existing-booking treatment for classroom interventions, and notification/recovery details for technician-confirmed repair cancellations; see [M3 requirements](m3-repair-requirements.md).
+- **All owners:** public contracts, existing-booking treatment for classroom interventions, and notification/recovery details for technician-confirmed repair cancellations; see [M3 requirements](m3-repairs.md).
 
 ## Verification and review
 
