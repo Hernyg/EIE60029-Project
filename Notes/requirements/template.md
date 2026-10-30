@@ -2,7 +2,7 @@
 
 Use one entry per independently verifiable behavior. Module owners draft their entries; affected consumers review shared behavior. Requirement IDs remain stable even when Linear tasks change. Keep unfinished requirements visible. A requirement without acceptance criteria is not ready for implementation.
 
-Distinguish assignment requirements from team-selected policies. Cite the relevant section of the [assignment](assignment-brief.en.md) and record unanswered questions rather than inventing a decision. Store completed requirement documents under `Notes/`; link them from the relevant Linear tasks.
+Distinguish assignment requirements from team-selected policies. Cite the relevant section of the [assignment](../assignment/assignment-brief.en.md) and record unanswered questions rather than inventing a decision. Store completed requirement documents under `Notes/`; link them from the relevant Linear tasks.
 
 ## Copyable entry
 

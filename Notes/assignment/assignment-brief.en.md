@@ -5,7 +5,7 @@
 Fudan University, School of Computing and Intelligent Innovation · Autumn semester, academic year 2026–2027
 
 **Source date:** 8 October 2026.  
-**Original:** [Chinese assignment brief](Pj-任务书.pdf), six pages.  
+**Original:** [Chinese assignment brief](Pj-%E4%BB%BB%E5%8A%A1%E4%B9%A6.pdf), six pages.
 **Translation note:** This is a full English translation of the brief, including Appendix 1. Headings, tables and lists have been reformatted for Markdown; repeating page headers and footers are omitted. The Chinese PDF is the authoritative source. This document does not add team decisions or a numerical marking rubric.
 
 ## 1. Project description

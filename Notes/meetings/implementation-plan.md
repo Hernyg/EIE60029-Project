@@ -2,7 +2,7 @@
 
 Status: **Worksheet — awaiting team answers and review**
 
-Updated 25 October 2026: user-selected policies are recorded in [M1](m1-seat-booking-requirements.md), [M2](m2-room-booking-requirements.md), [M3](m3-repair-requirements.md) and [shared decisions](shared-decisions.md). Those documents supersede older suggestions here; team review/sign-off remains pending.
+Updated 25 October 2026: user-selected policies are recorded in [M1](../requirements/m1-seat-booking.md), [M2](../requirements/m2-room-booking.md), [M3](../requirements/m3-repairs.md) and [shared decisions](../decisions/shared-decisions.md). Those documents supersede older suggestions here; team review/sign-off remains pending.
 
 Meeting date: __________________  25.10.2026
 Participants: Javid Natalia Herman
@@ -12,7 +12,7 @@ Use this during the team meeting. Check an item only after writing the answer an
 
 Start with section 1. Section 2 must be settled before implementing the affected feature; it need not delay unrelated foundation work. Section 3 must be settled before deployment. Link final decisions and acceptance criteria back to Linear and the requirement baseline.
 
-References: [assignment](assignment-brief.en.md), [architecture alternatives](architecture-proposal.md), [requirements template](requirements-template.md), [AGENTS.md](../AGENTS.md).
+References: [assignment](../assignment/assignment-brief.en.md), [architecture alternatives](../decisions/architecture-proposal.md), [requirements template](../requirements/template.md), [AGENTS.md](../../AGENTS.md).
 
 ## 1. Agree before the first implementation task
 
