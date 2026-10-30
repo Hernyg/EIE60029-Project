@@ -8,6 +8,7 @@
 - [implementation plan meeting](meetings/implementation-plan.md): team meeting worksheet with checkboxes, fill-in answers and sign-off for implementation readiness.
 - [Requirements template](requirements/template.md): traceable behavior and acceptance criteria, with a clearly labelled illustrative example.
 - [M1 seat booking system requirements](requirements/m1-seat-booking.md): draft EIE-51 policies for whole-hour bookings with quarter-hour start times, two active student bookings, eight hours per rolling 24 hours, early-checkout refunds and acceptance criteria; includes open decisions.
+- [M1 availability contract proposal](decisions/m1-availability-contract-proposal.md): EIE-48 draft of M1's restriction (block/release), conflict-preview and availability API for M2 and M3, with idempotent retries, overlapping restrictions and acceptance examples; pending Natalia/Ayman/Herman review.
 - [M3 repair system requirements](requirements/m3-repairs.md): draft EIE-53 policies for repair roles, requester/automatic acceptance, rooms unavailable during repair, and technician-confirmed booking cancellations after a warning.
 - [M2 whole-room booking requirements](requirements/m2-room-booking.md): concise EIE-52 requirements, acceptance checks and crucial unanswered policies.
 - [Shared decisions](decisions/shared-decisions.md): concise questions, owners and completion checks for D, architecture, integration and delivery outside module workflows.
