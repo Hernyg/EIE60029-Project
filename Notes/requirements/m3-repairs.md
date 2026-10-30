@@ -2,7 +2,7 @@
 
 - **Status:** Draft, 25 October 2026; implementation and verification evidence pending.
 - **Task / owner:** [EIE-53](https://linear.app/eie60029-group-7/issue/EIE-53) / Ayman.
-- **Sources:** User-requested policies, [assignment §2](assignment-brief.en.md); [Chinese brief](Pj-任务书.pdf) is authoritative.
+- **Sources:** User-requested policies, [assignment §2](../assignment/assignment-brief.en.md); [Chinese brief](../assignment/Pj-%E4%BB%BB%E5%8A%A1%E4%B9%A6.pdf) is authoritative.
 - **Reviewers:** Javid (M1), Natalia (M2), Herman (D); review pending.
 
 ## Repair rules

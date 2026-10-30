@@ -3,7 +3,7 @@
 ## Context and scope
 
 - Read the task's acceptance criteria and relevant requirements before editing. Each task needs a clear scope, constraints and a Linear issue or requirement ID.
-- The authoritative assignment is `Notes/Pj-任务书.pdf`; `Notes/assignment-brief.en.md` is its English translation. Kickoff notes and architecture proposals are not proof of team agreement.
+- The authoritative assignment is `Notes/assignment/Pj-任务书.pdf`; `Notes/assignment/assignment-brief.en.md` is its English translation. Kickoff notes and architecture proposals are not proof of team agreement.
 - Keep application implementation in `Project/` and requirements, decisions and process evidence in `Notes/`. Repository-wide rules and CI configuration may live at the root.
 - Work within the assigned module and task. Include shared code, API or schema changes explicitly in the plan and obtain the affected owners' review.
 - Module ownership: Javid owns M1 reservations; Natalia owns M2 classroom approvals; Ayman owns M3 repairs; Herman owns D shared capabilities and infrastructure. The architecture proposal remains pending team review.

@@ -7,7 +7,7 @@ Related work: [EIE-45](https://linear.app/eie60029-group-7/issue/EIE-45), [EIE-4
 
 ## Goal and constraints
 
-Choose the smallest practical system that supports the assignment and the four owners working independently. See the [assignment translation](assignment-brief.en.md) and [original brief](Pj-任务书.pdf). The brief requires a demonstrated network call between modules, but does not require four separately deployed services. It also requires meaningful tests, migrations, automated test deployment, approved production releases and rollback.
+Choose the smallest practical system that supports the assignment and the four owners working independently. See the [assignment translation](../assignment/assignment-brief.en.md) and [original brief](../assignment/Pj-%E4%BB%BB%E5%8A%A1%E4%B9%A6.pdf). The brief requires a demonstrated network call between modules, but does not require four separately deployed services. It also requires meaningful tests, migrations, automated test deployment, approved production releases and rollback.
 
 User decisions recorded on 25 October 2026 select Python/FastAPI, student-number/password login with future WeChat linking, and Herman as primary D owner; see [shared decisions](shared-decisions.md). Teacher/staff login identifiers, ownership rationale/support and team sign-off remain pending. Behaviour-first TDD is required by the project rules. Four services, PostgreSQL and Docker Compose remain proposals.
 
@@ -53,10 +53,10 @@ Recommend reviewing four services first because the kickoff already organizes wo
 
 - All four review stack, deployment boundaries and shared-layer workload. Record the outcome, reasons, objections and actual sign-off; do not prefill consensus.
 - Each module owner supplies requirements and acceptance examples. Preserve mandatory department access, whole-hour reservations, configurable four-hour limit, daily room code and reminder/no-show timings.
-- Current behaviour is recorded in [M1](m1-seat-booking-requirements.md), [M2](m2-room-booking-requirements.md) and [M3](m3-repair-requirements.md); use those documents for student allowances/bans, teacher-only room applications and technician-confirmed repair cancellations. Unresolved items there remain open.
+- Current behaviour is recorded in [M1](../requirements/m1-seat-booking.md), [M2](../requirements/m2-room-booking.md) and [M3](../requirements/m3-repairs.md); use those documents for student allowances/bans, teacher-only room applications and technician-confirmed repair cancellations. Unresolved items there remain open.
 - Herman coordinates identity, permissions and catalogue contracts; Javid produces availability contracts with Natalia and Ayman as consumers. Agree identifiers, time handling, errors, concurrency, retries/idempotency and recovery before implementing integrations.
 - Decide how classroom blocks and repairs affect existing bookings, notification failures and no-show records. Resolve M2 approval/timeout transitions and M3 escalation/acceptance policies explicitly.
 - Agree frontend ownership, hosting, CI checks and release coordination. No cloud access is needed to begin local work.
 - After agreement, implement a small authorized room-listing flow with tests, database setup, synthetic seeds and automated checks. Teammates can use agreed contract-based test doubles until D is available; these are not integration evidence.
 
-Application scaffolding, concrete API contracts and pipeline implementation are separate changes. Use the [requirements template](requirements-template.md) and [project rules](../AGENTS.md) to prepare those tasks.
+Application scaffolding, concrete API contracts and pipeline implementation are separate changes. Use the [requirements template](../requirements/template.md) and [project rules](../../AGENTS.md) to prepare those tasks.

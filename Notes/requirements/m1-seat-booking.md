@@ -1,8 +1,8 @@
 # M1 seat booking requirements
 
 - **Status:** Draft, 25 October 2026; updated 29 October 2026 with M1-R12 allowance accounting, allowance examples A1–A6 and proposed answers P-01–P-14 for the 29 October meeting. Proposals are **not agreed**; implementation and verification evidence pending.
-- **Task / owner:** [EIE-51](https://linear.app/eie60029-group-7/issue/EIE-51) / Javid. M2/M3 availability contract: [M1 availability contract proposal](m1-availability-contract-proposal.md) ([EIE-48](https://linear.app/eie60029-group-7/issue/EIE-48)).
-- **Sources:** [Project plan §2.1](implementation%20plan%20meeting.md), latest user policy (two active bookings and eight hours per rolling 24 hours), [assignment Appendix 1 and §2](assignment-brief.en.md). [Chinese brief](Pj-任务书.pdf) is authoritative.
+- **Task / owner:** [EIE-51](https://linear.app/eie60029-group-7/issue/EIE-51) / Javid. M2/M3 availability contract: [M1 availability contract proposal](../decisions/m1-availability-contract-proposal.md) ([EIE-48](https://linear.app/eie60029-group-7/issue/EIE-48)).
+- **Sources:** [Project plan §2.1](../meetings/implementation-plan.md), latest user policy (two active bookings and eight hours per rolling 24 hours), [assignment Appendix 1 and §2](../assignment/assignment-brief.en.md). [Chinese brief](../assignment/Pj-%E4%BB%BB%E5%8A%A1%E4%B9%A6.pdf) is authoritative.
 - **Reviewers:** Herman (D), Natalia (M2), Ayman (M3); review pending.
 
 ## Booking rules
@@ -51,7 +51,7 @@
   - Technicians may cancel affected room/seat bookings to proceed with repair after seeing a conflict warning and explicitly confirming. The room and all seats remain unavailable for new bookings until repair acceptance.
   - Use public interfaces; record source module and record ID; releasing one restriction preserves others.
   - **Acceptance:** real network flows enforce blocks; concurrent calls/retries cause no duplicate or unrelated releases; failures are visible.
-  - **Proposed contract:** [M1 availability contract proposal](m1-availability-contract-proposal.md), examples C1–C12; pending Natalia/Ayman/Herman review.
+  - **Proposed contract:** [M1 availability contract proposal](../decisions/m1-availability-contract-proposal.md), examples C1–C12; pending Natalia/Ayman/Herman review.
 - **M1-R11 — Escalating booking bans** *(requested policy; additional to assignment violation recording)*
   - Count a user's violation marks within a rolling 30-day window. Each no-show under M1-R07 records one mark.
   - Reaching three marks triggers a seven-day ban on creating new bookings; three more (six total in the window) triggers 14 days; three more (nine total) triggers 30 days.
@@ -144,9 +144,9 @@ Proposed by Javid for discussion. A proposal becomes a requirement only after th
 - **Assignment interpretation:** whole-hour units apply to duration; quarter-hour start times are the requested team policy. The assignment does not explicitly restrict start times to :00.
 - **Javid/Herman:** agreement on M1-R12 and P-01–P-14; rounding direction for early checkout (proposed: up).
 - **Javid/Natalia/Herman:** teacher exemptions (P-05) and seat versus classroom eligibility.
-- **Javid/Natalia/Ayman:** contract questions in [§5 of the contract proposal](m1-availability-contract-proposal.md), including reject versus cancel for M2 approvals and whether M3 needs `keep`.
+- **Javid/Natalia/Ayman:** contract questions in [§5 of the contract proposal](../decisions/m1-availability-contract-proposal.md), including reject versus cancel for M2 approvals and whether M3 needs `keep`.
 - **Javid/Herman:** room-code format and display ownership (P-07); notification recovery and retention (SH-06).
-- **All owners:** existing-booking treatment for classroom interventions and notification/recovery details for technician-confirmed repair cancellations; see [M3 requirements](m3-repair-requirements.md).
+- **All owners:** existing-booking treatment for classroom interventions and notification/recovery details for technician-confirmed repair cancellations; see [M3 requirements](m3-repairs.md).
 
 ## Verification and review
 

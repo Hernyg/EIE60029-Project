@@ -1,6 +1,6 @@
 # PJ Kickoff Plan
 
-Oct 22, 2026 · Team: Javid, Natalia, Ayman, Herman. Updated 25 October 2026 from current user decisions; owner/team sign-off remains pending. Current policies: [M1](m1-seat-booking-requirements.md), [M2](m2-room-booking-requirements.md), [M3](m3-repair-requirements.md), [shared decisions](shared-decisions.md).
+Oct 22, 2026 · Team: Javid, Natalia, Ayman, Herman. Updated 25 October 2026 from current user decisions; owner/team sign-off remains pending. Current policies: [M1](../requirements/m1-seat-booking.md), [M2](../requirements/m2-room-booking.md), [M3](../requirements/m3-repairs.md), [shared decisions](../decisions/shared-decisions.md).
 
 ## Team and module ownership
 
@@ -17,7 +17,7 @@ Everyone reviews merge requests outside their own module. All changes to main re
 
 ## Shared-layer decision record (draft)
 
-Selected: Herman primarily owns D and coordinates infrastructure. Supporting owners/fallback and the rationale/team sign-off remain pending in [shared decisions, SH-01](shared-decisions.md). Keep the final decision record under `Notes/`.
+Selected: Herman primarily owns D and coordinates infrastructure. Supporting owners/fallback and the rationale/team sign-off remain pending in [shared decisions, SH-01](../decisions/shared-decisions.md). Keep the final decision record under `Notes/`.
 
 **Options considered**
 
@@ -191,7 +191,7 @@ One repository; Python/FastAPI selected. Four services, PostgreSQL and Docker Co
 - `Project/`: application modules, migrations, tests and deployment implementation; detailed structure remains open.
 - `Notes/`: requirements, decisions and process/ethics evidence.
 - Root: `AGENTS.md` and repository-wide CI configuration.
-- Follow the maintained [AGENTS.md](../AGENTS.md); the former illustrative starter is superseded. Module-to-module integration must use public interfaces and demonstrate real network calls.
+- Follow the maintained [AGENTS.md](../../AGENTS.md); the former illustrative starter is superseded. Module-to-module integration must use public interfaces and demonstrate real network calls.
 
 ## Timeline, milestones and agent plan
 

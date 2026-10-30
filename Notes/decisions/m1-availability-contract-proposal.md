@@ -1,9 +1,9 @@
 # M1 availability contract proposal for M2 and M3
 
 - **Status:** Javid's proposal for the 29 October 2026 meeting. **Not an agreed contract or implemented API.** Nothing here has been run or tested.
-- **Task / owner:** [EIE-48](https://linear.app/eie60029-group-7/issue/EIE-48) / Javid (producer). Requirements: [M1-R10](m1-seat-booking-requirements.md), [M2-R04–R06](m2-room-booking-requirements.md), [M3-R04–R06, R08](m3-repair-requirements.md).
+- **Task / owner:** [EIE-48](https://linear.app/eie60029-group-7/issue/EIE-48) / Javid (producer). Requirements: [M1-R10](../requirements/m1-seat-booking.md), [M2-R04–R06](../requirements/m2-room-booking.md), [M3-R04–R06, R08](../requirements/m3-repairs.md).
 - **Reviewers needed:** Natalia (M2 consumer), Ayman (M3 consumer), Herman (D: identity, service authentication, notifications, audit). Review pending.
-- **Sources:** [assignment §2 cross-module integration](assignment-brief.en.md), [architecture proposal](architecture-proposal.md), [shared decisions SH-05](shared-decisions.md), [shared foundation proposals](shared-foundation-proposals.md). [Chinese brief](Pj-任务书.pdf) is authoritative.
+- **Sources:** [assignment §2 cross-module integration](../assignment/assignment-brief.en.md), [architecture proposal](architecture-proposal.md), [shared decisions SH-05](shared-decisions.md), [shared foundation proposals](shared-foundation-proposals.md). [Chinese brief](../assignment/Pj-%E4%BB%BB%E5%8A%A1%E4%B9%A6.pdf) is authoritative.
 
 ## 1. Model
 
@@ -90,7 +90,7 @@ Responses:
 - `409 BOOKING_CONFLICT`, `ROOM_UNDER_REPAIR`, `ROOM_ALREADY_RESERVED` — as above; nothing changed.
 - `400 VALIDATION_ERROR` (e.g. `ends_at <= starts_at`, M2 without `ends_at`), `404 ROOM_NOT_FOUND`, `401`, `403`, `503 SERVICE_UNAVAILABLE`.
 
-Cancellations by a restriction never record a no-show violation and are charged under [M1-R12](m1-seat-booking-requirements.md#m1-r12--allowance-accounting). Each cancelled booking stores `cancelled_by_source_module` and `cancelled_by_source_record_id`.
+Cancellations by a restriction never record a no-show violation and are charged under [M1-R12](../requirements/m1-seat-booking.md#m1-r12--allowance-accounting). Each cancelled booking stores `cancelled_by_source_module` and `cancelled_by_source_record_id`.
 
 ### 2.3 Release — `DELETE /restrictions/{source_module}/{source_record_id}?reason=…`
 
