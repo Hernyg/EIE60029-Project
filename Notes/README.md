@@ -25,3 +25,5 @@ Keep course reference documents, meeting notes, plans and decision records in th
 - [evidence](evidence/README.md): verification and ethics records.
 
 Meeting drafts: [25 October summary](meetings/meeting-2026-10-25-summary.md) and [transcript](meetings/meeting-2026-10-25-transcript.md).
+
+OBS meeting record: [30 October summary](meetings/meeting-2026-10-30-summary.md) and [full transcript](meetings/meeting-2026-10-30-transcript.md), dated from the recording file and pending human review.
