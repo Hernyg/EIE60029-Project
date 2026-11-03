@@ -24,7 +24,7 @@
 - Cover relevant denial paths, conflicts, retries and failures as well as success. Use a controllable clock for time-dependent rules instead of waiting in tests.
 - For critical rules, temporarily introduce a deliberate defect, confirm the intended test fails, restore the code and rerun. Record the result in the PR; never leave deliberate defects in a commit.
 - Record concise red/green evidence in PRs. Run relevant tests after changes and all required CI checks before merge; keep main passing.
-- No application or test tooling exists yet. Do not invent executable setup/test commands. Add verified commands here or link to their maintained instructions when the starter is implemented.
+- D's first slice has verified local setup and test commands in `Project/d-shared/README.md`. Use those maintained instructions; other modules remain unimplemented. Never claim an unexecuted command or remote CI run passed.
 
 ## Boundaries and data
 

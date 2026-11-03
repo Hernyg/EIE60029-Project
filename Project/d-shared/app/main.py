@@ -1,0 +1,391 @@
+import hashlib
+import hmac
+import secrets
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Annotated, Literal
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
+from fastapi import Depends, FastAPI, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.schemas import ERROR_RESPONSES, Identity, LoginResult, RoomList
+from app.settings import Settings
+
+ASSETS = Path(__file__).parent / "static"
+SESSION_COOKIE = "campus_session"
+CSRF_COOKIE = "campus_csrf"
+
+
+class Error(Exception):
+    def __init__(self, status, code, message, headers=None):
+        self.status, self.code, self.message, self.headers = status, code, message, headers
+
+
+class Login(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    identifier: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=128)
+    transport: Literal["cookie", "bearer"] = "cookie"
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def create_app(settings=None, clock=None):
+    settings = settings or Settings()
+    clock = clock or (lambda: datetime.now(UTC))
+    if len(settings.csrf_secret) < 32:
+        raise ValueError("Configure D_CSRF_SECRET with at least 32 random characters")
+    engine = create_engine(
+        settings.database_url, pool_pre_ping=True, connect_args={"connect_timeout": 3}
+    )
+    hasher = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
+    dummy_hash = hasher.hash(secrets.token_urlsafe(32))
+
+    @asynccontextmanager
+    async def lifespan(app):
+        yield
+        engine.dispose()
+
+    app = FastAPI(
+        title="Campus D shared service",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+    )
+    app.state.engine = engine
+
+    @app.exception_handler(Error)
+    async def application_error(request, exc):
+        return JSONResponse(
+            status_code=exc.status,
+            headers=exc.headers,
+            content={"error": {"code": exc.code, "message": exc.message}},
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        # Do not echo request input: validation errors may contain a supplied password.
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Invalid request fields or pagination.",
+                }
+            },
+        )
+
+    @app.exception_handler(SQLAlchemyError)
+    async def database_error(request, exc):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": {
+                    "code": "SERVICE_UNAVAILABLE",
+                    "message": "Service temporarily unavailable.",
+                }
+            },
+        )
+
+    @app.middleware("http")
+    async def security_headers(request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        )
+        return response
+
+    def database():
+        with engine.connect() as connection:
+            yield connection
+
+    def signature(nonce):
+        return hmac.new(settings.csrf_secret.encode(), nonce.encode(), hashlib.sha256).hexdigest()
+
+    def csrf_guard(request):
+        origin = request.headers.get("origin")
+        if origin is not None and origin != settings.origin:
+            raise Error(403, "CSRF_REJECTED", "Untrusted request origin.")
+        # JSON bearer clients without ambient cookies are not subject to browser CSRF.
+        if origin is None and not request.cookies:
+            return
+        cookie = request.cookies.get(CSRF_COOKIE, "")
+        header = request.headers.get("x-csrf-token", "")
+        nonce, _, signed = cookie.partition(".")
+        if (
+            not nonce
+            or not hmac.compare_digest(cookie, header)
+            or not hmac.compare_digest(signature(nonce), signed)
+        ):
+            raise Error(403, "CSRF_REJECTED", "Missing or invalid CSRF token.")
+
+    def audit(connection, user_id, action, outcome):
+        connection.execute(
+            text("""INSERT INTO d.audit_events
+            (occurred_at, user_id, action, outcome) VALUES (:now, :user, :action, :outcome)"""),
+            {"now": clock(), "user": user_id, "action": action, "outcome": outcome},
+        )
+
+    def authenticate(request: Request, connection=Depends(database)):
+        cookie = request.cookies.get(SESSION_COOKIE)
+        authorization = request.headers.get("authorization")
+        bearer = None
+        if authorization:
+            scheme, _, bearer = authorization.partition(" ")
+            if scheme.lower() != "bearer" or not bearer or " " in bearer:
+                raise Error(401, "UNAUTHENTICATED", "A valid session is required.")
+        if cookie and bearer and not hmac.compare_digest(cookie, bearer):
+            raise Error(400, "CONFLICTING_CREDENTIALS", "Use one session credential.")
+        token = bearer or cookie
+        if not token or len(token) > 256:
+            raise Error(401, "UNAUTHENTICATED", "A valid session is required.")
+        row = (
+            connection.execute(
+                text("""SELECT u.*, s.token_hash FROM d.sessions s
+            JOIN d.users u ON u.id=s.user_id WHERE s.token_hash=:hash
+            AND s.revoked_at IS NULL AND s.expires_at > :now"""),
+                {"hash": digest(token), "now": clock()},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise Error(401, "UNAUTHENTICATED", "A valid session is required.")
+        if not row["active"]:
+            connection.execute(
+                text("UPDATE d.sessions SET revoked_at=:now WHERE user_id=:user"),
+                {"now": clock(), "user": row["id"]},
+            )
+            connection.commit()
+            raise Error(401, "UNAUTHENTICATED", "A valid session is required.")
+        user = dict(row)
+        user["roles"] = list(
+            connection.execute(
+                text("""SELECT role_id FROM d.user_roles
+          WHERE user_id=:user ORDER BY role_id"""),
+                {"user": user["id"]},
+            ).scalars()
+        )
+        user["permissions"] = list(
+            connection.execute(
+                text("""SELECT DISTINCT rp.permission_id
+          FROM d.role_permissions rp JOIN d.user_roles ur ON ur.role_id=rp.role_id
+          WHERE ur.user_id=:user ORDER BY rp.permission_id"""),
+                {"user": user["id"]},
+            ).scalars()
+        )
+        return user
+
+    @app.get("/api/v1/auth/csrf")
+    def csrf(response: Response):
+        nonce = secrets.token_urlsafe(32)
+        token = nonce + "." + signature(nonce)
+        response.set_cookie(
+            CSRF_COOKIE,
+            token,
+            secure=settings.secure_cookies,
+            httponly=False,
+            samesite="strict",
+            max_age=3600,
+        )
+        return {"csrf_token": token}
+
+    @app.post(
+        "/api/v1/auth/login",
+        response_model=LoginResult,
+        response_model_exclude_none=True,
+        responses=ERROR_RESPONSES,
+    )
+    def login(payload: Login, request: Request, response: Response, connection=Depends(database)):
+        csrf_guard(request)
+        now = clock()
+        ip = request.client.host if request.client else "unknown"
+        for key, limit in [
+            ("ip:" + ip, settings.ip_login_limit),
+            (ip + ":" + payload.identifier, settings.login_limit),
+        ]:
+            attempts = connection.execute(
+                text("""INSERT INTO d.login_buckets
+              (key, started_at, attempts) VALUES (:key, :now, 1)
+              ON CONFLICT (key) DO UPDATE SET
+                started_at=CASE WHEN d.login_buckets.started_at <= :cutoff
+                  THEN :now ELSE d.login_buckets.started_at END,
+                attempts=CASE WHEN d.login_buckets.started_at <= :cutoff
+                  THEN 1 ELSE d.login_buckets.attempts + 1 END
+              RETURNING attempts"""),
+                {
+                    "key": digest(key),
+                    "now": now,
+                    "cutoff": now - timedelta(seconds=settings.login_window_seconds),
+                },
+            ).scalar_one()
+            connection.commit()
+            if attempts > limit:
+                raise Error(
+                    429,
+                    "LOGIN_THROTTLED",
+                    "Too many login attempts; try again shortly.",
+                    {"Retry-After": str(settings.login_window_seconds)},
+                )
+        user = (
+            connection.execute(
+                text("SELECT * FROM d.users WHERE identifier=:identifier"),
+                {"identifier": payload.identifier},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        try:
+            valid = hasher.verify(user["password_hash"] if user else dummy_hash, payload.password)
+        except (VerificationError, InvalidHashError):
+            valid = False
+        if not valid or not user or not user["active"]:
+            audit(connection, user["id"] if user else None, "login", "denied")
+            connection.commit()
+            raise Error(401, "INVALID_CREDENTIALS", "Invalid identifier or password.")
+        token = secrets.token_urlsafe(32)
+        connection.execute(
+            text("""INSERT INTO d.sessions
+          (token_hash, user_id, created_at, expires_at) VALUES (:hash, :user, :now, :expiry)"""),
+            {
+                "hash": digest(token),
+                "user": user["id"],
+                "now": now,
+                "expiry": now + timedelta(seconds=settings.session_seconds),
+            },
+        )
+        audit(connection, user["id"], "login", "allowed")
+        connection.commit()
+        result = {
+            "user_id": user["id"],
+            "expires_in": settings.session_seconds,
+            "password_change_required": user["password_change_required"],
+        }
+        if payload.transport == "cookie":
+            response.set_cookie(
+                SESSION_COOKIE,
+                token,
+                httponly=True,
+                secure=settings.secure_cookies,
+                samesite="strict",
+                max_age=settings.session_seconds,
+            )
+        else:
+            result.update({"access_token": token, "token_type": "Bearer"})
+        return result
+
+    @app.get("/api/v1/auth/me", response_model=Identity, responses=ERROR_RESPONSES)
+    def me(user=Depends(authenticate)):
+        return {
+            key: user[key]
+            for key in [
+                "id",
+                "identifier",
+                "department_id",
+                "roles",
+                "permissions",
+                "password_change_required",
+            ]
+        }
+
+    @app.post("/api/v1/auth/logout", status_code=204, responses=ERROR_RESPONSES)
+    def logout(request: Request, user=Depends(authenticate), connection=Depends(database)):
+        csrf_guard(request)
+        connection.execute(
+            text("UPDATE d.sessions SET revoked_at=:now WHERE token_hash=:hash"),
+            {"now": clock(), "hash": user["token_hash"]},
+        )
+        audit(connection, user["id"], "logout", "allowed")
+        connection.commit()
+        response = Response(status_code=204)
+        response.delete_cookie(SESSION_COOKIE)
+        response.delete_cookie(CSRF_COOKIE)
+        return response
+
+    @app.get("/api/v1/rooms", response_model=RoomList, responses=ERROR_RESPONSES)
+    def rooms(
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        offset: Annotated[int, Query(ge=0, le=100000)] = 0,
+        user=Depends(authenticate),
+        connection=Depends(database),
+    ):
+        if user["password_change_required"]:
+            raise Error(403, "PASSWORD_CHANGE_REQUIRED", "Change your password before continuing.")
+        if "catalogue.room.read" not in user["permissions"]:
+            audit(connection, user["id"], "catalogue.room.read", "denied")
+            connection.commit()
+            raise Error(403, "PERMISSION_DENIED", "You cannot view the room catalogue.")
+        total = connection.execute(text("SELECT count(*) FROM d.rooms WHERE active")).scalar_one()
+        rows = (
+            connection.execute(
+                text("""SELECT id, building, number, name, ownership,
+            department_id, opening_hours, booking_modes, active FROM d.rooms
+            WHERE active ORDER BY id LIMIT :limit OFFSET :offset"""),
+                {"limit": limit, "offset": offset},
+            )
+            .mappings()
+            .all()
+        )
+        return {
+            "items": [{**row, "time_zone": "Asia/Shanghai"} for row in rows],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+    @app.get("/health/live")
+    def live():
+        return {"status": "ok"}
+
+    @app.get("/health/ready")
+    def ready(connection=Depends(database)):
+        connection.execute(text("SELECT 1 FROM d.rooms LIMIT 1"))
+        return {"status": "ok"}
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(ASSETS / "index.html")
+
+    app.mount("/static", StaticFiles(directory=ASSETS, check_dir=False), name="static")
+
+    def openapi():
+        if app.openapi_schema is None:
+            schema = get_openapi(title=app.title, version=app.version, routes=app.routes)
+            schema["components"]["securitySchemes"] = {
+                "SessionCookie": {"type": "apiKey", "in": "cookie", "name": SESSION_COOKIE},
+                "BearerSession": {"type": "http", "scheme": "bearer"},
+            }
+            for path, method in [
+                ("/api/v1/auth/me", "get"),
+                ("/api/v1/rooms", "get"),
+                ("/api/v1/auth/logout", "post"),
+            ]:
+                schema["paths"][path][method]["security"] = [
+                    {"SessionCookie": []},
+                    {"BearerSession": []},
+                ]
+            app.openapi_schema = schema
+        return app.openapi_schema
+
+    app.openapi = openapi
+    return app
+
+
+application = create_app()

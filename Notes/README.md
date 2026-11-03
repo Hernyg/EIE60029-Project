@@ -13,6 +13,8 @@
 - [M2 whole-room booking requirements](requirements/m2-room-booking.md): concise EIE-52 requirements, acceptance checks and crucial unanswered policies.
 - [Shared decisions](decisions/shared-decisions.md): concise questions, owners and completion checks for D, architecture, integration and delivery outside module workflows.
 - [Shared foundation proposals](decisions/shared-foundation-proposals.md): Herman's EIE-60 setup, identity and catalogue proposals with illustrative API examples, pending team review.
+- [D login and room-list requirements](requirements/d-login-room-listing.md): EIE-65 scope, acceptance and traceability for the first working D slice.
+- [EIE-65 verification](evidence/eie-65-login-room-listing.md): actual test results, setup repair, deliberate-defect evidence and remaining handoffs.
 
 Keep course reference documents, meeting notes, plans and decision records in this folder. Application implementation belongs in [Project](../Project/README.md).
 
