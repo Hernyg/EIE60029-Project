@@ -1,0 +1,45 @@
+name: D shared service
+on:
+  pull_request:
+  push:
+    branches: [development]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.18'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.7'
+      - name: Start isolated development database
+        working-directory: Project
+        run: |
+          python d-shared/scripts/init_local.py
+          docker compose up -d --wait db
+      - name: Install locked dependencies and browser
+        working-directory: Project/d-shared
+        run: |
+          uv sync --locked
+          uv run playwright install --with-deps chromium
+      - name: Lint, migration, API and browser checks
+        working-directory: Project/d-shared
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pytest -q
+          uv run python -m scripts.export_contract --check
+      - name: Build and verify container startup
+        working-directory: Project
+        run: |
+          docker compose up --build -d --wait d
+          curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/health/ready
+      - name: Stop test environment
+        if: always()
+        working-directory: Project
+        run: docker compose down
