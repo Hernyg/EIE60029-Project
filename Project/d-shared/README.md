@@ -6,14 +6,16 @@ Implemented: synthetic login, current-user lookup, logout, configurable room-rea
 
 ## Quick start
 
-Prerequisites: running Docker Desktop with Linux containers and Compose v2. From `Project/`:
+Prerequisites: Docker Desktop is running with Linux containers enabled, and Docker Compose v2 is available. In PowerShell, start from the repository root:
 
 ```powershell
-python d-shared/scripts/init_local.py
+Set-Location .\Project
+python .\d-shared\scripts\init_local.py
 docker compose up --build -d
+docker compose ps -a
 ```
 
-Open [the local app](http://127.0.0.1:8000). Log in with `DEMO-STUDENT-001` and the generated `D_SEED_PASSWORD` from ignored `Project/.env`. Do not share or commit that file. The generator preserves an existing file; copying the blank `.env.example` alone is insufficient.
+Wait until PostgreSQL is healthy, the one-shot `migrate` service exits with code 0, and D is healthy. Open [the local app](http://127.0.0.1:8000). Log in with `DEMO-STUDENT-001` and the generated `D_SEED_PASSWORD` in `Project\.env`. Do not share or commit that file. The generator preserves an existing file; copying the blank `.env.example` alone is insufficient.
 
 Startup waits for PostgreSQL, applies migrations, inserts missing synthetic fixtures and starts D. Existing account/password/permission/room changes survive seed reruns. Ports are loopback-only. Use the exact documented URL: browser writes must match `D_ORIGIN`.
 
@@ -35,6 +37,12 @@ docker compose down
 ```
 
 `down` preserves the database volume. To deliberately reset **disposable local data**, run `docker compose down --volumes` and then start again. That deletes this Compose project's database data; never use it on data to preserve. Changing `.env` passwords does not update an existing PostgreSQL volume: rotate credentials deliberately or reset disposable data.
+
+### Windows startup troubleshooting
+
+- If Docker reports that `dockerDesktopLinuxEngine` cannot be found, start Docker Desktop, wait for the engine to finish starting, and make sure it is using Linux containers.
+- If the migration fails with `password authentication failed for user "d_owner"`, the existing database volume was initialized with a different password than the current `.env`. If the local database contains only disposable demo data, run `docker compose down --volumes` from `Project/`, then repeat `docker compose up --build -d`. This deletes the local database; keep the volume if its data must be preserved.
+- If PostgreSQL reports that `/docker-entrypoint-initdb.d/10-d.sh` cannot execute, update the checkout so `.gitattributes` is applied. Shell scripts must use LF line endings in Linux containers. If the checkout still has CRLF for `Project/d-shared/scripts/bootstrap.sh`, and you have no local edits to that file, run `git checkout -- Project/d-shared/scripts/bootstrap.sh` from the repository root to restore it from Git, then repeat the startup steps. If the failed first start partially initialized the database, reset only disposable local data as described above.
 
 ## Automated checks and native development
 

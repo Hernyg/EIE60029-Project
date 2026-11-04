@@ -15,6 +15,10 @@ FastAPI + PostgreSQL identity, configurable room-read permissions, opaque sessio
 - Deliberate defect: bypassed the room-read permission check. The intended denial test failed with 200 instead of 403. Restored original code and reran: one test passed. No deliberate defect remains.
 - Lint/format, lockfile compatibility, installed dependency checks and generated contract comparison passed locally. Docker Compose built/started D and PostgreSQL, with readiness returning OK. The final rebuilt container passed browser login/list/logout, rejection of the logged-out credential, OpenAPI comparison against the committed candidate export, and mobile login layout checks. The runtime container exposes neither migration URL nor seed password. The final suite passed all 40 tests without warnings; 142 local Markdown links resolve.
 
+## Windows startup follow-up
+
+On 4 November, a Windows PowerShell setup reached Docker Compose but failed because an existing local PostgreSQL volume did not match the generated `.env` credentials; after resetting that disposable project volume, the mounted `bootstrap.sh` failed because Windows Git had checked it out with CRLF. Added a repository `.gitattributes` rule to preserve LF for shell scripts and documented the Windows startup and recovery steps in the D guide. After the fix, PostgreSQL and D were healthy, the migration job exited 0, and `GET /health/ready` returned HTTP 200. This was a local startup check, not a GitHub Actions run or teammate setup trial.
+
 ## Workstation setup
 
 Default Python 3.12.10 and its Whisper/PyTorch packages were preserved. Updated uv 0.8.12 to 0.13.7; the earlier Python 3.14.10 download error came from the old uv catalogue, not proof of dependency incompatibility. Installed Python 3.13.18 side by side and verified the project's locked dependencies/imports on it, rather than replacing the user's existing environments. FastAPI 0.162.0, SQLAlchemy 2.1.6, Alembic 1.20.1 and Psycopg 3.3.7 were installed; PostgreSQL is 17.11. Test tooling includes httpx2 to match the current Starlette TestClient.
