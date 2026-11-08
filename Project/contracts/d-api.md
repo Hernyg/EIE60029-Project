@@ -1,0 +1,37 @@
+# D login and room-list API: EIE-65
+
+Implemented candidate for consumer review. [OpenAPI](d-openapi.json) is exported from the service; verify with `uv run python -m scripts.export_contract --check` from `Project/d-shared/`. Base path `/api/v1`.
+
+## Login and session transport
+
+`POST /auth/login`: JSON `identifier`, `password`, optional `transport` (`cookie` default, or `bearer`). Identifier comparison is exact and case-sensitive; preserve leading zeros. Synthetic identifier formats are not an asserted university policy.
+
+Cookie mode returns `user_id`, `expires_in`, `password_change_required` and sets an opaque HttpOnly, SameSite=Strict session cookie. HTML receives no raw session token in JSON and uses no localStorage credentials. Bearer mode additionally returns `access_token` and `token_type: Bearer`, without setting a session cookie. Non-browser consumers send `Authorization: Bearer <credential>`. Only session-token digests and Argon2id password hashes are stored; credentials never belong in URLs or logs.
+
+Both transports use seven-day absolute expiry and current database permissions. Different cookie/bearer credentials together give `400 CONFLICTING_CREDENTIALS`; malformed bearer headers cannot fall back to cookies. A checked disabled account is denied and its sessions revoked. Later admin workflows must revoke sessions in the same transaction as disabling/password reset: an unobserved manual disable/re-enable is not an implemented administrative workflow.
+
+Browser initialization calls `GET /auth/csrf`. It returns a signed CSRF token and sets the matching cookie. Cookie/origin-based login/logout require `X-CSRF-Token`; signature, header/cookie match and exact configured origin are checked. Missing/forged tokens or foreign origins give `403 CSRF_REJECTED`. JSON non-browser clients without origin or ambient cookies do not need CSRF. No permissive CORS is configured. Reload after CSRF expiry or cross-tab token replacement.
+
+`GET /auth/me`: internal ID, identifier, department, roles, current permissions and password-change flag, without password/session secrets. `POST /auth/logout`: revoke this session, clear browser cookies, return 204. Later use of that credential gets 401. Password-change-required users can inspect identity/log out but receive `403 PASSWORD_CHANGE_REQUIRED` on room listing; recovery is later work.
+
+Unknown/disabled/wrong-password accounts share a generic 401 error. Atomic PostgreSQL login counters enforce a fixed 60-second window, initially five attempts per IP/identifier pair and 30 per IP. All attempts count; configure limits through D settings. A throttle response is 429 with `Retry-After`.
+
+## Room listing
+
+`GET /rooms?limit=20&offset=0` requires configurable `catalogue.room.read`. Student, teacher and administrator synthetic roles initially receive it. All active rooms across departments are visible with ownership metadata. M1 separately enforces booking eligibility and time-dependent availability. Inactive rooms are omitted; no seat counts or reservability are claimed.
+
+Response shape:
+
+```json
+{"items": [], "total": 0, "limit": 20, "offset": 0}
+```
+
+Each room has `id`, `building`, `number`, `name`, `ownership` (`university` or `department`), nullable `department_id`, `opening_hours`, `booking_modes`, `active`, and `time_zone: Asia/Shanghai`. Hours are local HH:MM intervals by weekday; empty lists mean closed. IDs are opaque. Fixtures: active `room-demo-101`, `room-demo-201`, `room-demo-301`; inactive `room-demo-401`.
+
+Order: ascending ID. Limit: 1-100; offset: 0-100000. Invalid pagination gives 422. A valid empty page retains the total count. Offset pages/counts describe the current catalogue, not a transaction snapshot across later administrative changes.
+
+## Errors and operations
+
+Errors use `{"error":{"code":"...","message":"..."}}`; validation never echoes passwords. Statuses: 400 conflicting credentials; 401 invalid session; 403 permission, CSRF or password-change denial; 422 invalid input; 429 throttled; 503 database unavailable. An outage grants no access and exposes no connection details. Responses use `Cache-Control: no-store`.
+
+`GET /health/live` is process liveness; `/health/ready` checks the migrated room table. Javid should review catalogue consumption. Cross-service credentials, notification/audit retention, admin/reset operations and WeChat storage remain later contracts.

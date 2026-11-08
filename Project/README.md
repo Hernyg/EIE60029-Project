@@ -1,6 +1,6 @@
 # Project
 
-Application implementation belongs here. The folder layout is implemented; architecture and tooling remain subject to team review. No runnable application, test runner or deployment exists yet.
+Application implementation belongs here. [D's login and HTML room catalogue](d-shared/README.md) now has a local PostgreSQL environment, migrations and automated tests. Other modules remain scaffolds; architecture and public contracts still require the relevant owner reviews. Cloud deployment is not implemented.
 
 | Folder | Owner / purpose |
 | --- | --- |
@@ -16,6 +16,6 @@ Application implementation belongs here. The folder layout is implemented; archi
 
 Each backend contains `app/`, `migrations/`, `seeds/` and `tests/`. Keep tests with their module; split application files as implementation grows.
 
-Add `pyproject.toml`, `Dockerfile`, `compose.yaml` and `.env.example` with the runnable starter after versions and runtime choices are reviewed. Document verified setup/test commands here then.
+Start with the [verified D setup and checks](d-shared/README.md#quick-start). `compose.yaml` starts D, its migration/seed job and PostgreSQL. See `.env.example`; generate ignored local credentials with the documented script. Each future service owns its dependencies, migrations and tests.
 
 See [Notes](../Notes/README.md) and [project rules](../AGENTS.md).

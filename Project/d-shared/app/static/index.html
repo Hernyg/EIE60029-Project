@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Campus · Room catalogue</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">Campus<span>Resource platform</span></a>
+    <div id="account" hidden><span id="identity"></span><button id="logout" class="secondary">Log out</button></div>
+  </header>
+  <main>
+    <div id="error" role="alert" hidden></div>
+    <section id="login-panel" class="login-layout">
+      <div class="intro">
+        <p class="eyebrow">A place to focus</p>
+        <h1>Your campus.<br>Your next study space.</h1>
+        <p>Explore campus rooms and their opening hours, all in one place.</p>
+      </div>
+      <form id="login-form" class="login-card">
+        <p class="eyebrow">Welcome back</p>
+        <h2>Log in to continue</h2>
+        <label for="identifier">Login number</label>
+        <input id="identifier" name="identifier" autocomplete="username" required maxlength="128" disabled>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128" disabled>
+        <button id="login" type="submit" disabled>Log in</button>
+        <p class="hint">Use your assigned student or staff number.</p>
+      </form>
+    </section>
+    <section id="rooms-panel" hidden>
+      <p class="eyebrow">Explore your campus</p>
+      <h1>Room catalogue</h1>
+      <p class="description">Browse room details and weekly opening hours. Listing a room does not guarantee a seat is available to book.</p>
+      <div class="list-heading"><span id="count" aria-live="polite"></span><button id="refresh" class="secondary">Refresh rooms</button></div>
+      <p id="loading" role="status" hidden>Loading rooms…</p>
+      <div class="table-wrap">
+        <table>
+          <caption class="sr-only">Campus rooms and opening hours</caption>
+          <thead><tr><th>Room</th><th>Building</th><th>Access ownership</th><th>Opening hours</th><th>Booking modes</th></tr></thead>
+          <tbody id="rooms"></tbody>
+        </table>
+      </div>
+      <p id="empty" hidden>No rooms to display.</p>
+      <nav class="pagination" aria-label="Room pages">
+        <button id="previous" class="secondary" disabled>Previous</button>
+        <span id="page-number"></span>
+        <button id="next" class="secondary" disabled>Next</button>
+      </nav>
+    </section>
+  </main>
+  <footer>Campus Resource Service Platform</footer>
+</body>
+</html>

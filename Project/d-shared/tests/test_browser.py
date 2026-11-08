@@ -1,0 +1,87 @@
+import socket
+import threading
+import time
+from datetime import timedelta
+
+import pytest
+import uvicorn
+from playwright.sync_api import expect, sync_playwright
+from sqlalchemy import text
+
+from app.main import create_app
+from app.settings import Settings
+
+
+@pytest.fixture
+def running_service(owner, database_urls, clock):
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+    app = create_app(
+        Settings(database_url=database_urls[1], csrf_secret="test-key-" * 8, origin=origin),
+        clock=clock,
+    )
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", proxy_headers=False))
+    thread = threading.Thread(target=lambda: server.run(sockets=[sock]), daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started and time.monotonic() < deadline:
+        if not thread.is_alive():
+            raise RuntimeError("Test server failed to start")
+        time.sleep(0.01)
+    assert server.started
+    try:
+        yield origin
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+        sock.close()
+
+
+def test_html_login_rooms_logout_and_xss_safety(running_service, owner):
+    malicious_name = '<img src=x onerror="window.injected=true">'
+    with owner.begin() as connection:
+        connection.execute(
+            text("UPDATE d.rooms SET name=:name WHERE id='room-demo-101'"), {"name": malicious_name}
+        )
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(running_service)
+        page.get_by_label("Login number").fill("DEMO-STUDENT-001")
+        page.get_by_label("Password", exact=True).fill("wrong")
+        page.get_by_role("button", name="Log in", exact=True).click()
+        expect(page.get_by_role("alert")).to_contain_text("Invalid identifier or password")
+        page.get_by_label("Password", exact=True).fill("Synthetic-test-password-123!")
+        page.get_by_role("button", name="Log in", exact=True).click()
+        expect(page.get_by_role("heading", name="Room catalogue")).to_be_visible()
+        expect(page.get_by_role("table")).to_contain_text(malicious_name)
+        assert page.locator("tbody img").count() == 0
+        assert page.evaluate("window.injected") is None
+        page.reload()
+        expect(page.get_by_role("table")).to_contain_text("Study Room 201")
+        session_cookie = next(c for c in page.context.cookies() if c["name"] == "campus_session")
+        assert session_cookie["httpOnly"]
+        assert page.evaluate("localStorage.length") == 0
+        page.get_by_role("button", name="Log out").click()
+        expect(page.get_by_label("Login number")).to_be_visible()
+        page.reload()
+        expect(page.get_by_role("table")).not_to_be_visible()
+        browser.close()
+
+
+def test_html_expiry_removes_room_data_and_requests_login(running_service, clock):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(running_service)
+        page.get_by_label("Login number").fill("DEMO-STUDENT-001")
+        page.get_by_label("Password", exact=True).fill("Synthetic-test-password-123!")
+        page.get_by_role("button", name="Log in", exact=True).click()
+        expect(page.get_by_role("table")).to_contain_text("Study Room 101")
+        clock.now += timedelta(days=7)
+        page.get_by_role("button", name="Refresh rooms").click()
+        expect(page.get_by_label("Login number")).to_be_visible()
+        expect(page.get_by_role("alert")).to_contain_text("Your session ended")
+        assert page.locator("tbody tr").count() == 0
+        browser.close()
