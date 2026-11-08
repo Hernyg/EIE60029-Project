@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     db_name: str = "campus"
     csrf_secret: str = Field(default="", repr=False)
     origin: str = "http://127.0.0.1:8000"
+    m3_base_url: str = "http://127.0.0.1:8002"
     environment: str = "local"
     secure_cookies: bool = False
     session_seconds: int = Field(default=604800, ge=60)

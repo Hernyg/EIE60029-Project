@@ -22,7 +22,7 @@ def test_seed_rerun_preserves_records_passwords_and_permission_changes(owner):
         row = student.mappings().one()
         assert row["password_hash"] == original_hash
         assert not row["active"]
-        assert connection.execute(text("SELECT count(*) FROM d.users")).scalar_one() == 6
+        assert connection.execute(text("SELECT count(*) FROM d.users")).scalar_one() == 8
         assert connection.execute(text("SELECT count(*) FROM d.rooms")).scalar_one() == 4
         assert (
             connection.execute(

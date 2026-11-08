@@ -140,3 +140,20 @@ def test_matching_but_forged_csrf_cookie_and_header_are_rejected(client):
 def test_invalid_authorization_does_not_fall_back_to_cookie(client):
     client.cookies.set("campus_session", "not-a-session")
     assert client.get("/api/v1/rooms", headers={"Authorization": "Basic x"}).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "role,permissions,room_status",
+    [("dispatcher", ["catalogue.room.read"], 200), ("technician", [], 403)],
+)
+def test_m3_demo_accounts_expose_their_roles_and_room_access(
+    client, role, permissions, room_status
+):
+    identifier = f"DEMO-{role.upper()}-001"
+    headers = bearer(client, identifier)
+    identity = client.get("/api/v1/auth/me", headers=headers)
+    assert identity.status_code == 200
+    assert identity.json()["id"] == f"user-{role}"
+    assert identity.json()["roles"] == [role]
+    assert identity.json()["permissions"] == permissions
+    assert client.get("/api/v1/rooms", headers=headers).status_code == room_status

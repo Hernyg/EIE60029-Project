@@ -24,6 +24,8 @@ Startup waits for PostgreSQL, applies migrations, inserts missing synthetic fixt
 | `DEMO-STUDENT-001` | Student, room read |
 | `DEMO-TEACHER-001` | Teacher, room read |
 | `DEMO-ADMIN-001` | Administrator, room read; no admin UI yet |
+| `DEMO-DISPATCHER-001` | Dispatcher, room read for reporting repair tickets |
+| `DEMO-TECHNICIAN-001` | Technician, assigned-ticket access in M3 |
 | `DEMO-TA-001` | Student and teacher, room read |
 | `DEMO-DENIED-001` | Login works; room listing returns 403 |
 | `DEMO-DISABLED-001` | Generic invalid-login response |

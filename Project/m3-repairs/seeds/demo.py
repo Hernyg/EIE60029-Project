@@ -2,8 +2,7 @@
 
 Only states that need no M1 restriction are seeded (submitted, assigned, closed): an in_repair or
 pending_acceptance ticket without a matching M1 restriction would contradict the invariant that
-those states block the room. User and room IDs match D's synthetic catalogue; `user-technician`
-and `user-dispatcher` do not exist in D yet (D must add the roles).
+those states block the room. User and room IDs match D's synthetic catalogue.
 """
 
 from datetime import UTC, datetime, timedelta
