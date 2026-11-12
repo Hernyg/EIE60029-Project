@@ -1,0 +1,81 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+BookingStatus = Literal["upcoming", "checked_in", "completed", "cancelled"]
+OutletType = Literal["none", "fixed", "power_track"]
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class BookingRequest(Strict):
+    seat_id: str = Field(min_length=1, max_length=64)
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime
+
+
+class Booking(BaseModel):
+    id: str
+    seat_id: str
+    room_id: str
+    starts_at: datetime
+    ends_at: datetime
+    status: BookingStatus
+    created_at: datetime
+    ended_at: datetime | None
+    cancelled_at: datetime | None
+    cancel_reason: Literal["user", "restriction"] | None
+    cancelled_by_source_module: str | None
+    cancelled_by_source_record_id: str | None
+
+
+class BookingList(BaseModel):
+    items: list[Booking]
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1, le=100)
+    offset: int = Field(ge=0)
+
+
+class Seat(BaseModel):
+    id: str
+    room_id: str
+    number: str
+    outlet_type: OutletType
+    active: bool
+
+
+class SeatAvailability(Seat):
+    reservable: bool
+    reasons: list[dict]
+
+
+class Availability(BaseModel):
+    starts_at: datetime
+    ends_at: datetime
+    seats: list[SeatAvailability]
+
+
+class RestrictionRequest(Strict):
+    room_id: str = Field(min_length=1, max_length=64)
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime | None = None
+    on_booking_conflict: Literal["reject", "cancel", "keep"] = "reject"
+    checked_in_occupants: Literal["end", "remain"] = "remain"
+    conflict_token: str | None = Field(default=None, max_length=256)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+    details: dict | None = None
+
+
+class ErrorResult(BaseModel):
+    error: ErrorDetail
+
+
+ERROR_RESPONSES = {code: {"model": ErrorResult} for code in [400, 401, 403, 404, 409, 422, 503]}

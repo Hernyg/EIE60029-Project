@@ -1,4 +1,4 @@
-"""Generate local credentials and add M3 keys to earlier environment files."""
+"""Generate local credentials and add module keys to earlier environment files."""
 
 import re
 import secrets
@@ -11,7 +11,17 @@ D_KEYS = (
     "D_CSRF_SECRET",
     "D_SEED_PASSWORD",
 )
-M3_KEYS = ("M3_OWNER_PASSWORD", "M3_APP_PASSWORD")
+# Module keys are appended to existing files, so earlier checkouts gain them on the next run.
+# The *_M1_SERVICE_TOKEN values are shared secrets M2/M3 present to M1 (EIE-66 MVP stand-in;
+# the service credential mechanism is still open in SH-03).
+M3_KEYS = (
+    "M3_OWNER_PASSWORD",
+    "M3_APP_PASSWORD",
+    "M1_OWNER_PASSWORD",
+    "M1_APP_PASSWORD",
+    "M2_M1_SERVICE_TOKEN",
+    "M3_M1_SERVICE_TOKEN",
+)
 
 
 def credentials(keys):
@@ -32,8 +42,8 @@ def initialize(destination):
                 if current and not current.endswith(("\n", "\r")):
                     file.write("\n")
                 file.write(credentials(missing))
-                return "Added missing M3 credentials to Project/.env; existing values preserved."
-        return "Project/.env already has M3 credentials; left unchanged."
+                return "Added missing module keys to Project/.env; existing values preserved."
+        return "Project/.env already has module credentials; left unchanged."
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # Project
 
-Application implementation belongs here. [D's login and HTML room catalogue](d-shared/README.md) now has a local PostgreSQL environment, migrations and automated tests. M3 implements the repair-ticket workflow. M1 and M2 remain scaffolds; architecture and public contracts still require the relevant owner reviews. Cloud deployment is not implemented.
+Application implementation belongs here. [D's login and HTML room catalogue](d-shared/README.md) now has a local PostgreSQL environment, migrations and automated tests. M3 implements the repair-ticket workflow. M1 implements an MVP of seat booking and the room-restriction interface M2/M3 call. M2 remains a scaffold; architecture and public contracts still require the relevant owner reviews. Cloud deployment is not implemented.
 
 | Folder | Owner / purpose |
 | --- | --- |
@@ -24,8 +24,8 @@ docker compose up --build -d --wait
 docker compose ps -a
 ```
 
-The initializer generates local credentials or appends missing M3 keys to an existing `.env`. Keep that file private. Compose runs one PostgreSQL server with separate D and M3 databases and credentials. D is available at [the local app](http://127.0.0.1:8000), and M3 serves its API on [port 8002](http://127.0.0.1:8002/health/ready). For D alone, append `d` to the Compose startup command.
+The initializer generates local credentials or appends missing M1/M3 keys to an existing `.env`. Keep that file private. Compose runs one PostgreSQL server with separate D, M1 and M3 databases and credentials. D is available at [the local app](http://127.0.0.1:8000), M1 serves its API on [port 8001](http://127.0.0.1:8001/health/ready) and M3 on [port 8002](http://127.0.0.1:8002/health/ready). M3 calls M1 over the Compose network to block and release rooms. For D alone, append `d` to the Compose startup command.
 
-See [D setup and checks](d-shared/README.md#quick-start) and [M3 local setup](m3-repairs/README.md#local-compose). Each service owns its dependencies, migrations and tests.
+See [D setup and checks](d-shared/README.md#quick-start), [M1 checks](m1-reservations/README.md#run-the-checks) and [M3 local setup](m3-repairs/README.md#local-compose). Each service owns its dependencies, migrations and tests.
 
 See [Notes](../Notes/README.md) and [project rules](../AGENTS.md).
