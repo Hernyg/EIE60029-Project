@@ -18,7 +18,7 @@ Unknown/disabled/wrong-password accounts share a generic 401 error. Atomic Postg
 
 ## Room listing
 
-`GET /rooms?limit=20&offset=0` requires configurable `catalogue.room.read`. Student, teacher and administrator synthetic roles initially receive it. All active rooms across departments are visible with ownership metadata. M1 separately enforces booking eligibility and time-dependent availability. Inactive rooms are omitted; no seat counts or reservability are claimed.
+`GET /rooms?limit=20&offset=0` requires configurable `catalogue.room.read`. Student, teacher, administrator and dispatcher synthetic roles initially receive it. The synthetic technician role is available for M3 assigned-ticket access. All active rooms across departments are visible with ownership metadata. M1 separately enforces booking eligibility and time-dependent availability. Inactive rooms are omitted; no seat counts or reservability are claimed.
 
 Response shape:
 
@@ -35,3 +35,9 @@ Order: ascending ID. Limit: 1-100; offset: 0-100000. Invalid pagination gives 42
 Errors use `{"error":{"code":"...","message":"..."}}`; validation never echoes passwords. Statuses: 400 conflicting credentials; 401 invalid session; 403 permission, CSRF or password-change denial; 422 invalid input; 429 throttled; 503 database unavailable. An outage grants no access and exposes no connection details. Responses use `Cache-Control: no-store`.
 
 `GET /health/live` is process liveness; `/health/ready` checks the migrated room table. Javid should review catalogue consumption. Cross-service credentials, notification/audit retention, admin/reset operations and WeChat storage remain later contracts.
+
+### Browser repair integration (EIE-48 / EIE-53)
+
+`/repairs` is a blank authenticated page linked from the shared HTML login. The same-origin browser routes are `GET` and `POST /api/v1/repairs/tickets`, `GET /api/v1/repairs/tickets/{ticket_id}`, and `POST /api/v1/repairs/tickets/{ticket_id}/dispatch`. They require the D session cookie. For `POST`, send JSON and the `X-CSRF-Token` returned by `/api/v1/auth/csrf` using the same origin.
+
+D converts the session cookie to a bearer credential for M3 on the server. M3 continues to authorize each repair action. D relays M3's JSON results and client errors, and returns `503 REPAIRS_UNAVAILABLE` when M3 cannot serve the request. Compose sets `D_M3_BASE_URL` to the internal M3 address. Browser clients keep using the shared D origin.

@@ -1,17 +1,19 @@
 import hashlib
 import hmac
+import re
 import secrets
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
 
+import httpx
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import create_engine, text
@@ -362,6 +364,60 @@ def create_app(settings=None, clock=None):
     @app.get("/", include_in_schema=False)
     def index():
         return FileResponse(ASSETS / "index.html")
+
+    def repair_session(request: Request, connection=Depends(database)):
+        token = request.cookies.get(SESSION_COOKIE)
+        if not token or "authorization" in request.headers:
+            raise Error(401, "UNAUTHENTICATED", "Sign in through the shared browser login.")
+        user = authenticate(request, connection)
+        if user["password_change_required"]:
+            raise Error(403, "PASSWORD_CHANGE_REQUIRED", "Change your password before continuing.")
+        return token
+
+    @app.get("/repairs", include_in_schema=False)
+    def repairs_page(request: Request, connection=Depends(database)):
+        try:
+            repair_session(request, connection)
+        except Error as exc:
+            if exc.status != 401:
+                raise
+            return RedirectResponse("/", status_code=303)
+        return FileResponse(ASSETS.parent / "repairs.html")
+
+    @app.get("/api/v1/repairs/tickets", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets", include_in_schema=False)
+    @app.get("/api/v1/repairs/tickets/{ticket_id}", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/dispatch", include_in_schema=False)
+    async def repair_tickets(request: Request, token=Depends(repair_session)):
+        ticket_id = request.path_params.get("ticket_id")
+        if ticket_id is not None and not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", ticket_id):
+            raise Error(404, "TICKET_NOT_FOUND", "Ticket not found.")
+        payload = None
+        if request.method == "POST":
+            csrf_guard(request)
+            try:
+                payload = await request.json()
+            except ValueError:
+                raise Error(422, "VALIDATION_ERROR", "Expected a JSON object.") from None
+            if not isinstance(payload, dict):
+                raise Error(422, "VALIDATION_ERROR", "Expected a JSON object.")
+
+        route = request.scope["route"].path.removeprefix("/api/v1/repairs")
+        path = route.format(ticket_id=ticket_id)
+        try:
+            async with httpx.AsyncClient(timeout=3, trust_env=False) as upstream:
+                result = await upstream.request(
+                    request.method,
+                    f"{settings.m3_base_url.rstrip('/')}/api/v1{path}",
+                    params=request.query_params.multi_items(),
+                    headers={"Authorization": f"Bearer {token}"},
+                    json=payload,
+                )
+            if result.is_success or result.is_client_error:
+                return JSONResponse(result.json(), status_code=result.status_code)
+        except (httpx.HTTPError, ValueError):
+            pass
+        raise Error(503, "REPAIRS_UNAVAILABLE", "Repair service temporarily unavailable.")
 
     app.mount("/static", StaticFiles(directory=ASSETS, check_dir=False), name="static")
 

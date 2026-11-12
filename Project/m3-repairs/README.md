@@ -1,6 +1,6 @@
 # M3 repairs
 
-Owner: Ayman. Task: EIE-53 (workflow), with integration rules in EIE-48. Candidate for review on a task branch; **nothing here is accepted, committed or approved by the team.**
+Owner: Ayman. Task: EIE-53 (workflow), with integration rules in EIE-48.
 
 Implements the repair ticket workflow from [Notes/meetings/m3-repair-workflow-draft.md](../../Notes/meetings/m3-repair-workflow-draft.md) (transitions `M3-W-T01`..`T11`) and the owner policies in [Notes/requirements/m3-repairs.md](../../Notes/requirements/m3-repairs.md). Policy values marked **[Proposed]** in the draft are settings (`M3_*`), not agreed policy.
 
@@ -38,9 +38,17 @@ All endpoints need `Authorization: Bearer <D session token>`; M3 asks D `GET /ap
 - **Denials are audited** in `m3.ticket_events` (actor, transition, code). Notifications are written to `m3.notification_outbox`; delivery through D does not exist yet.
 - **Time rules use `M3_*` settings**: `ACCEPTANCE_HOURS=48`, `DISPATCH_SLA_HOURS=4`, `START_SLA_HOURS=24`, `FOLLOWUP_DAYS=7`, `RATING_DAYS=7`. SLAs use calendar hours; service hours/holidays are not modelled.
 
+## Local Compose
+
+Use the [shared setup](../README.md) from `Project/`. Rerun the initializer when upgrading an existing checkout. It adds missing M3 credentials without replacing D settings or resetting the PostgreSQL volume.
+
+`provision-m3` creates the `campus_m3` database and configures the two M3 roles. `migrate-m3` applies migrations and seeds demo tickets as `m3_owner`. The API runs as `m3_app` on `127.0.0.1:8002` and calls D over the Compose network. The two module databases accept connections only from their respective module roles and the PostgreSQL administrator. The M3 port can be changed via `M3_PORT`.
+
+Authenticate via [D's login API](../contracts/d-api.md) with the generated `D_SEED_PASSWORD`. `DEMO-DISPATCHER-001` can report and assign tickets. `DEMO-TECHNICIAN-001` can view tickets assigned to `user-technician`. The seeded assigned ticket is `rp-demo-2`. See the [cross-module smoke checks](../tests/README.md) for the D-to-M3 flow. Workflows that require room restrictions still need a running M1 service implementing the availability contract.
+
 ## Run the checks
 
-Needs PostgreSQL reachable at `127.0.0.1:55432` (from `docker compose up -d db` in `Project/`), a generated `Project/.env` with `POSTGRES_PASSWORD`, and Python 3.13 with uv:
+Needs PostgreSQL reachable at `127.0.0.1:55432` (from `docker compose up -d db` in `Project/`, or the full stack), a generated `Project/.env` with `POSTGRES_PASSWORD`, and Python 3.13 with uv:
 
 ```powershell
 cd Project\m3-repairs
@@ -50,13 +58,11 @@ uv run ruff format --check .
 uv run pytest -q
 ```
 
-The suite creates a disposable database and creates the `m3_owner`/`m3_app` roles if they do not exist. It never touches the `campus` database. If these roles already exist from a shared bootstrap, set `M3_OWNER_PASSWORD` and `M3_APP_PASSWORD` in `Project/.env`.
+The suite creates a disposable database and creates the `m3_owner`/`m3_app` roles if they do not exist. It never touches the `campus` database. Generate the M3 credentials in `Project/.env` before running the tests so the suite and Compose use matching credentials.
 
 ## Not done / needs other owners
 
-- **Compose, bootstrap and `.env` integration.** `compose.yaml`, `d-shared/scripts/bootstrap.sh` and `init_local.py` (Herman's files) do not yet create the `m3_owner`/`m3_app` roles or an `m3` service, so M3 does not start with `docker compose up` yet.
-- **D roles.** D seeds only `student`, `teacher`, `administrator`. M3 needs `technician` and `dispatcher` roles (with demo users `user-technician`, `user-dispatcher`); until then technician/dispatcher flows run only in tests.
 - **M1 contract is a proposal.** Wire format follows `Notes/decisions/m1-availability-contract-proposal.md`. The M1 service credential, the shape of `CONFLICTS_CHANGED` and `GET` status bodies, and `ends_at: null` are assumptions. No test has run against a real M1.
 - **M2 coordination is not implemented** (approved whole-room bookings are not listed or cancelled; no M2 interface exists).
 - **Technician existence is not verified** at dispatch (D has no user lookup API).
-- No HTML screens, no `contracts/m3-api.md`/OpenAPI export, no real-network cross-module tests, no CI workflow.
+- No HTML screens, no `contracts/m3-api.md`/OpenAPI export, and no M3 CI workflow.

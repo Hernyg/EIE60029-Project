@@ -28,13 +28,20 @@ def seed(engine, password):
             text("""INSERT INTO d.permissions VALUES ('catalogue.room.read')
                                    ON CONFLICT DO NOTHING""")
         )
-        for role in ["student", "teacher", "administrator", "no-catalogue"]:
+        for role, can_read_rooms in [
+            ("student", True),
+            ("teacher", True),
+            ("administrator", True),
+            ("dispatcher", True),
+            ("technician", False),
+            ("no-catalogue", False),
+        ]:
             created = connection.execute(
                 text("""INSERT INTO d.roles VALUES (:role)
                 ON CONFLICT DO NOTHING RETURNING id"""),
                 {"role": role},
             ).scalar_one_or_none()
-            if created and role != "no-catalogue":
+            if created and can_read_rooms:
                 connection.execute(
                     text("""INSERT INTO d.role_permissions
                     VALUES (:role, 'catalogue.room.read')"""),
@@ -44,6 +51,8 @@ def seed(engine, password):
             ("student", ["student"]),
             ("teacher", ["teacher"]),
             ("admin", ["administrator"]),
+            ("dispatcher", ["dispatcher"]),
+            ("technician", ["technician"]),
             ("denied", ["no-catalogue"]),
             ("disabled", ["student"]),
             ("ta", ["student", "teacher"]),
