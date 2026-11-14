@@ -30,7 +30,7 @@ def test_html_login_reaches_m3_without_a_browser_bearer_token():
         assert "access_token" not in login.json()
         page = browser.get("/repairs")
         assert page.status_code == 200
-        assert "<body></body>" in page.text
+        assert "Repair tickets" in page.text
         assert browser.get(tickets, params={"limit": 1}).json()["limit"] == 1
 
         payload = {"room_id": "room-demo-101", "description": "Synthetic shared-login check"}
