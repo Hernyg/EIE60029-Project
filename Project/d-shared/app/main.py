@@ -374,24 +374,17 @@ def create_app(settings=None, clock=None):
             raise Error(403, "PASSWORD_CHANGE_REQUIRED", "Change your password before continuing.")
         return token
 
-    @app.get("/repairs", include_in_schema=False)
-    def repairs_page(request: Request, connection=Depends(database)):
+    def module_page(request, connection, page):
         try:
             repair_session(request, connection)
         except Error as exc:
             if exc.status != 401:
                 raise
             return RedirectResponse("/", status_code=303)
-        return FileResponse(ASSETS.parent / "repairs.html")
+        return FileResponse(ASSETS.parent / page)
 
-    @app.get("/api/v1/repairs/tickets", include_in_schema=False)
-    @app.post("/api/v1/repairs/tickets", include_in_schema=False)
-    @app.get("/api/v1/repairs/tickets/{ticket_id}", include_in_schema=False)
-    @app.post("/api/v1/repairs/tickets/{ticket_id}/dispatch", include_in_schema=False)
-    async def repair_tickets(request: Request, token=Depends(repair_session)):
-        ticket_id = request.path_params.get("ticket_id")
-        if ticket_id is not None and not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", ticket_id):
-            raise Error(404, "TICKET_NOT_FOUND", "Ticket not found.")
+    async def relay(request, token, base_url, prefix, unavailable, extra_headers=None):
+        """Forward a same-origin browser call to a module as a bearer request."""
         payload = None
         if request.method == "POST":
             csrf_guard(request)
@@ -402,22 +395,64 @@ def create_app(settings=None, clock=None):
             if not isinstance(payload, dict):
                 raise Error(422, "VALIDATION_ERROR", "Expected a JSON object.")
 
-        route = request.scope["route"].path.removeprefix("/api/v1/repairs")
-        path = route.format(ticket_id=ticket_id)
+        route = request.scope["route"].path.removeprefix(prefix)
+        path = route.format(**request.path_params)
+        headers = {"Authorization": f"Bearer {token}", **(extra_headers or {})}
         try:
             async with httpx.AsyncClient(timeout=3, trust_env=False) as upstream:
                 result = await upstream.request(
                     request.method,
-                    f"{settings.m3_base_url.rstrip('/')}/api/v1{path}",
+                    f"{base_url.rstrip('/')}/api/v1{path}",
                     params=request.query_params.multi_items(),
-                    headers={"Authorization": f"Bearer {token}"},
+                    headers=headers,
                     json=payload,
                 )
             if result.is_success or result.is_client_error:
                 return JSONResponse(result.json(), status_code=result.status_code)
         except (httpx.HTTPError, ValueError):
             pass
-        raise Error(503, "REPAIRS_UNAVAILABLE", "Repair service temporarily unavailable.")
+        raise unavailable
+
+    @app.get("/repairs", include_in_schema=False)
+    def repairs_page(request: Request, connection=Depends(database)):
+        return module_page(request, connection, "repairs.html")
+
+    @app.get("/api/v1/repairs/tickets", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets", include_in_schema=False)
+    @app.get("/api/v1/repairs/tickets/{ticket_id}", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/dispatch", include_in_schema=False)
+    async def repair_tickets(request: Request, token=Depends(repair_session)):
+        ticket_id = request.path_params.get("ticket_id")
+        if ticket_id is not None and not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", ticket_id):
+            raise Error(404, "TICKET_NOT_FOUND", "Ticket not found.")
+        unavailable = Error(503, "REPAIRS_UNAVAILABLE", "Repair service temporarily unavailable.")
+        return await relay(request, token, settings.m3_base_url, "/api/v1/repairs", unavailable)
+
+    @app.get("/bookings", include_in_schema=False)
+    def bookings_page(request: Request, connection=Depends(database)):
+        return module_page(request, connection, "bookings.html")
+
+    @app.get("/api/v1/reservations/availability", include_in_schema=False)
+    @app.get("/api/v1/reservations/bookings", include_in_schema=False)
+    @app.post("/api/v1/reservations/bookings", include_in_schema=False)
+    @app.get("/api/v1/reservations/bookings/{booking_id}", include_in_schema=False)
+    @app.post("/api/v1/reservations/bookings/{booking_id}/cancel", include_in_schema=False)
+    async def reservations(request: Request, token=Depends(repair_session)):
+        booking_id = request.path_params.get("booking_id")
+        if booking_id is not None and not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", booking_id):
+            raise Error(404, "BOOKING_NOT_FOUND", "Booking not found.")
+        extra = {}
+        key = request.headers.get("idempotency-key")
+        if key is not None:
+            if not re.fullmatch(r"[a-zA-Z0-9-]{1,128}", key):
+                raise Error(422, "VALIDATION_ERROR", "Invalid Idempotency-Key.")
+            extra["Idempotency-Key"] = key
+        unavailable = Error(
+            503, "RESERVATIONS_UNAVAILABLE", "Booking service temporarily unavailable."
+        )
+        return await relay(
+            request, token, settings.m1_base_url, "/api/v1/reservations", unavailable, extra
+        )
 
     app.mount("/static", StaticFiles(directory=ASSETS, check_dir=False), name="static")
 

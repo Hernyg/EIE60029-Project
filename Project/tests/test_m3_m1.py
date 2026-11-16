@@ -22,7 +22,9 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 def next_slot(now):
     """Next whole hour at least one hour ahead that is inside D's seeded weekday 08:00-22:00."""
-    local = (now.astimezone(SHANGHAI) + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+    local = (now.astimezone(SHANGHAI) + timedelta(hours=1)).replace(
+        minute=0, second=0, microsecond=0
+    )
     while local.weekday() >= 5 or not 8 <= local.hour <= 20:
         local += timedelta(hours=1)
     return local

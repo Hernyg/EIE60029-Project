@@ -41,3 +41,9 @@ Errors use `{"error":{"code":"...","message":"..."}}`; validation never echoes p
 `/repairs` is a blank authenticated page linked from the shared HTML login. The same-origin browser routes are `GET` and `POST /api/v1/repairs/tickets`, `GET /api/v1/repairs/tickets/{ticket_id}`, and `POST /api/v1/repairs/tickets/{ticket_id}/dispatch`. They require the D session cookie. For `POST`, send JSON and the `X-CSRF-Token` returned by `/api/v1/auth/csrf` using the same origin.
 
 D converts the session cookie to a bearer credential for M3 on the server. M3 continues to authorize each repair action. D relays M3's JSON results and client errors, and returns `503 REPAIRS_UNAVAILABLE` when M3 cannot serve the request. Compose sets `D_M3_BASE_URL` to the internal M3 address. Browser clients keep using the shared D origin.
+
+### Browser seat-booking integration (EIE-66)
+
+`/bookings` is the authenticated seat-booking page, linked from the room catalogue; without a session it redirects to `/`. It uses the same pattern as repairs. The same-origin routes are `GET /api/v1/reservations/availability`, `GET` and `POST /api/v1/reservations/bookings`, `GET /api/v1/reservations/bookings/{booking_id}` and `POST /api/v1/reservations/bookings/{booking_id}/cancel`. They map to the same paths under M1's `/api/v1` (see `m1-api.md`), require the D session cookie and, for `POST`, JSON plus `X-CSRF-Token`. A valid `Idempotency-Key` header (letters, digits and `-`, up to 128) is forwarded to M1 for booking retries.
+
+D converts the cookie to a bearer credential on the server; M1 still authorizes every action. D relays M1's JSON results and client errors and returns `503 RESERVATIONS_UNAVAILABLE` when M1 cannot serve the request. Compose sets `D_M1_BASE_URL` to the internal M1 address. The page itself shows booking to students and teachers only; other roles see a short notice.
