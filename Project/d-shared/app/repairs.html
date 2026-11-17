@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/repairs.js" defer></script>
 </head>
-<body>
+<body class="repairs-page">
   <header class="topbar">
     <a class="brand" href="/">Campus<span>Resource platform</span></a>
     <div id="account"><a href="/">Rooms</a><span id="identity"></span><button id="logout" class="secondary">Log out</button></div>
@@ -77,11 +77,59 @@
       <h2 id="detail-title">Ticket</h2>
       <dl id="detail"></dl>
       <form id="dispatch-form" hidden>
-        <label for="dispatch-technician">Technician user ID</label>
-        <input id="dispatch-technician" maxlength="64" autocomplete="off" required>
-        <p class="hint">D has no technician directory yet, so enter the technician's user ID.</p>
+        <label for="dispatch-technician">Technician</label>
+        <select id="dispatch-technician" required></select>
+        <p class="hint">Choose the technician by their login number.</p>
         <button id="dispatch-submit" type="submit">Assign technician</button>
       </form>
+      <form id="start-form" hidden>
+        <h3>Start repair</h3>
+        <p>The whole room stays unavailable until the repair passes acceptance.</p>
+        <label for="expected-completion">Expected completion (Shanghai time)</label>
+        <input id="expected-completion" type="datetime-local" required>
+        <label for="occupant-decision">Current occupants</label>
+        <select id="occupant-decision"><option value="leave">Must leave</option><option value="remain">May remain</option></select>
+        <div id="conflict-warning" role="alert" hidden>
+          <p>Starting this repair will cancel these bookings. Review the current list before confirming.</p>
+          <ul id="conflict-bookings"></ul>
+          <label><input id="confirm-cancellations" type="checkbox" style="width: auto"> I confirm cancellation of the listed bookings.</label>
+        </div>
+        <button type="submit" id="start-submit">Start repair</button>
+      </form>
+      <form id="complete-form" hidden>
+        <label for="completion-note">Completion note</label>
+        <textarea id="completion-note" required maxlength="2000" rows="3"></textarea>
+        <button type="submit">Mark repair complete</button>
+      </form>
+      <div id="acceptance-actions" hidden>
+        <p>Accept only after checking the repair. The room stays blocked while awaiting acceptance.</p>
+        <button id="accept-repair" type="button">Accept repair</button>
+        <form id="reject-form">
+          <label for="rejection-reason">Reason for rejection</label>
+          <textarea id="rejection-reason" required maxlength="2000" rows="3"></textarea>
+          <button type="submit" class="secondary">Reject completion</button>
+        </form>
+      </div>
+      <form id="cancel-form" hidden>
+        <label for="cancellation-reason">Cancellation reason</label>
+        <textarea id="cancellation-reason" required maxlength="2000" rows="2"></textarea>
+        <button type="submit" class="secondary">Cancel ticket</button>
+      </form>
+      <form id="rating-form" hidden>
+        <label for="rating-value">Rating (1–5)</label>
+        <select id="rating-value"><option value="5">5</option><option value="4">4</option><option value="3">3</option><option value="2">2</option><option value="1">1</option></select>
+        <label for="rating-comment">Rating comment</label>
+        <textarea id="rating-comment" maxlength="2000" rows="2"></textarea>
+        <button type="submit">Submit rating</button>
+      </form>
+      <form id="followup-form" hidden>
+        <label for="followup-description">Follow-up problem</label>
+        <textarea id="followup-description" required maxlength="2000" rows="3"></textarea>
+        <button type="submit" class="secondary">Report follow-up</button>
+      </form>
+      <h3>Ticket history</h3>
+      <p class="hint">Notifications are recorded for delivery; email delivery is not available yet.</p>
+      <ul id="ticket-history"></ul>
     </section>
   </main>
   <footer>Campus Resource Service Platform</footer>

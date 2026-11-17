@@ -97,6 +97,17 @@ class DirectoryClient:
             if not page["items"] or offset >= page["total"]:
                 return False
 
+    def resolve_technician(self, authorization, reference):
+        body = self._get("/api/v1/repair-technicians", authorization, {"reference": reference})
+        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+            raise Unavailable("Unexpected technician directory response")
+        items = body["items"]
+        if not items:
+            return None
+        if len(items) != 1 or not isinstance(items[0].get("id"), str):
+            raise Unavailable("Ambiguous technician directory response")
+        return items[0]["id"]
+
 
 class AvailabilityClient:
     """M1 restriction interface, following Notes/decisions/m1-availability-contract-proposal.md.

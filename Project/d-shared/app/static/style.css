@@ -56,3 +56,13 @@ select:focus, textarea:focus { outline: 3px solid #94b6a1; outline-offset: 3px; 
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 10px 24px; margin: 0 0 28px; font-size: 14px; }
 dt { font-weight: 650; color: #526350; }
 dd { margin: 0; overflow-wrap: anywhere; }
+.repairs-page .list-heading, .repairs-page .list-tools { flex-wrap: wrap; }
+.repairs-page table { min-width: 760px; }
+.repairs-page .panel form { max-width: 560px; }
+.repairs-page #ticket-history { padding-left: 20px; line-height: 1.6; overflow-wrap: anywhere; }
+.repairs-page #conflict-warning { padding: 16px; margin-bottom: 20px; background: #fff4d6; border-radius: 6px; }
+@media (max-width: 600px) {
+  .repairs-page .panel { padding: 20px; }
+  .repairs-page .list-tools { width: 100%; }
+  .repairs-page .list-tools select { flex: 1; min-width: 0; }
+}

@@ -10,11 +10,21 @@ const STATUS = {
 };
 const REPORTERS = ["student", "teacher", "dispatcher", "administrator"];
 const DISPATCHERS = ["dispatcher", "administrator"];
+const ACTIONS = {
+  "M3-W-T01": "Fault reported", "M3-W-T02": "Technician assigned", "M3-W-T03": "Technician reassigned",
+  "M3-W-T04": "Repair started", "M3-W-T05": "Completion submitted", "M3-W-T06": "Repair accepted",
+  "M3-W-T07": "Repair automatically accepted", "M3-W-T08": "Completion rejected",
+  "M3-W-T09": "Ticket withdrawn", "M3-W-T10": "Ticket cancelled", "M3-W-T11": "Follow-up reported",
+  "M3-RATE": "Repair evaluated", "M3-ESC-1": "Overdue ticket escalated", "M3-OVERRUN": "Repair overdue",
+};
 const limit = 20;
 let csrfToken = "";
 let me = null;
 let offset = 0;
 let selectedId = null;
+let conflictToken = null;
+let actionBusy = false;
+let selectionVersion = 0;
 let rooms = new Map();
 
 const hasRole = (names) => me.roles.some((role) => names.includes(role));
@@ -39,6 +49,7 @@ async function api(path, options = {}) {
     const error = new Error(data.error?.message || "Unable to complete the request. Please try again.");
     error.status = response.status;
     error.code = data.error?.code;
+    error.details = data.error?.details;
     if (response.status === 401) window.location.assign("/");
     throw error;
   }
@@ -69,8 +80,14 @@ function roomLabel(id) {
 }
 
 async function loadRooms() {
-  const data = await api("/api/v1/rooms?limit=100&offset=0");
-  rooms = new Map(data.items.map((room) => [room.id, `${room.name} (${room.building})`]));
+  rooms = new Map();
+  let roomOffset = 0;
+  while (true) {
+    const data = await api(`/api/v1/rooms?limit=100&offset=${roomOffset}`);
+    for (const room of data.items) rooms.set(room.id, `${room.name} (${room.building})`);
+    roomOffset += data.items.length;
+    if (!data.items.length || roomOffset >= data.total) break;
+  }
   const select = $("report-room");
   select.replaceChildren();
   for (const [id, label] of rooms) {
@@ -122,6 +139,27 @@ async function loadTickets() {
   }
 }
 
+async function loadTechnicians() {
+  const select = $("dispatch-technician");
+  select.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Choose a technician";
+  select.append(placeholder);
+  let offset = 0;
+  while (true) {
+    const data = await api(`/api/v1/repair-technicians?limit=100&offset=${offset}`);
+    for (const technician of data.items) {
+      const option = document.createElement("option");
+      option.value = technician.id;
+      option.textContent = technician.identifier;
+      select.append(option);
+    }
+    offset += data.items.length;
+    if (!data.items.length || offset >= data.total) break;
+  }
+}
+
 function addDetail(list, term, value) {
   if (value === null || value === undefined || value === "") return;
   const dt = document.createElement("dt");
@@ -134,8 +172,12 @@ function addDetail(list, term, value) {
 
 async function showTicket(id) {
   showError("");
+  const version = ++selectionVersion;
+  resetConflicts();
+  $("detail-panel").hidden = true;
   try {
     const ticket = await api(`/api/v1/repairs/tickets/${encodeURIComponent(id)}`);
+    if (version !== selectionVersion) return;
     selectedId = ticket.id;
     $("detail-title").textContent = `Ticket ${ticket.id}`;
     const list = $("detail");
@@ -151,16 +193,122 @@ async function showTicket(id) {
     addDetail(list, "Assigned", formatTime(ticket.assigned_at));
     addDetail(list, "Expected completion", formatTime(ticket.expected_completion));
     addDetail(list, "Completion note", ticket.completion_note);
+    addDetail(list, "Acceptance deadline", formatTime(ticket.acceptance_deadline));
+    addDetail(list, "Closure", ticket.closure_reason?.replaceAll("_", " "));
+    addDetail(list, "Closed", formatTime(ticket.closed_at));
+    addDetail(list, "Escalation level", ticket.escalation_level);
+    addDetail(list, "Reopened", ticket.reopen_count);
+    addDetail(list, "Occupants", ticket.occupant_decision);
+    addDetail(list, "Cancellation reason", ticket.cancel_reason);
+    addDetail(list, "Rating", ticket.rating === null ? null : `${ticket.rating}/5`);
+    addDetail(list, "Evaluation", ticket.rating_comment);
+    addDetail(list, "Previous ticket", ticket.linked_ticket_id);
     $("detail-panel").hidden = false;
     const canAssign = hasRole(DISPATCHERS) && ["submitted", "assigned"].includes(ticket.status);
     $("dispatch-form").hidden = !canAssign;
     $("dispatch-submit").textContent = ticket.status === "assigned" ? "Reassign technician" : "Assign technician";
     $("dispatch-technician").value = "";
+    $("dispatch-submit").disabled = canAssign;
+    if (canAssign) {
+      await loadTechnicians();
+      if (version !== selectionVersion) return;
+      $("dispatch-submit").disabled = false;
+    }
+    const requester = ticket.requester_id === me.id;
+    const worker = hasRole(["technician"]) && ticket.technician_id === me.id;
+    $("start-form").hidden = !(worker && ticket.status === "assigned");
+    $("complete-form").hidden = !(worker && ticket.status === "in_repair");
+    $("acceptance-actions").hidden = !(requester && ticket.status === "pending_acceptance");
+    $("cancel-form").hidden = !(["submitted", "assigned"].includes(ticket.status) && requester ||
+      hasRole(["administrator"]) && ["submitted", "assigned", "in_repair"].includes(ticket.status));
+    $("rating-form").hidden = !(requester && ticket.status === "closed" && ticket.rating === null);
+    $("followup-form").hidden = !(requester && ticket.status === "closed");
+    $("occupant-decision").querySelector('[value="remain"]').disabled = ticket.severity === "safety_hazard";
+    $("occupant-decision").value = "leave";
+    $("expected-completion").value = "";
+    for (const form of ["complete-form", "reject-form", "cancel-form", "rating-form", "followup-form"]) $(form).reset();
+    $("ticket-history").replaceChildren();
+    const events = await api(`/api/v1/repairs/tickets/${encodeURIComponent(id)}/events`);
+    if (version !== selectionVersion) return;
+    for (const event of events) {
+      const item = document.createElement("li");
+      const outcome = { allowed: "completed", denied: "not permitted", failed: "failed" }[event.outcome] || event.outcome;
+      item.textContent = `${formatTime(event.occurred_at)} · ${event.actor_id || "System"} · ${ACTIONS[event.transition] || "Ticket action"} · ${outcome}${event.to_status ? ` · ${STATUS[event.to_status] || event.to_status}` : ""}${event.detail?.reason ? ` · ${event.detail.reason}` : ""}`;
+      $("ticket-history").append(item);
+    }
     $("detail-panel").scrollIntoView({ block: "nearest" });
   } catch (error) {
     showError(error.message);
   }
 }
+
+function resetConflicts() {
+  conflictToken = null;
+  $("conflict-warning").hidden = true;
+  $("conflict-bookings").replaceChildren();
+  $("confirm-cancellations").checked = false;
+}
+
+// The API remains authoritative for permissions, deadlines and current booking conflicts.
+async function act(action, payload) {
+  if (actionBusy || !selectedId) return;
+  actionBusy = true;
+  const ticketId = selectedId;
+  const buttons = [...$("detail-panel").querySelectorAll("button")];
+  buttons.forEach((button) => { button.disabled = true; });
+  showError("");
+  showNotice("");
+  try {
+    const ticket = await api(`/api/v1/repairs/tickets/${encodeURIComponent(ticketId)}/${action}`, {
+      method: "POST", body: JSON.stringify(payload || {}),
+    });
+    showNotice(action === "followup" ? `Follow-up reported as ${ticket.id}.` : "Ticket updated.");
+    offset = 0;
+    await loadTickets();
+    await showTicket(ticket.id);
+  } catch (error) {
+    if (action === "start" && error.code === "CONFLICTS_REQUIRE_CONFIRMATION" && selectedId === ticketId) {
+      resetConflicts();
+      conflictToken = error.details?.conflict_token || null;
+      for (const booking of error.details?.bookings || []) {
+        const item = document.createElement("li");
+        item.textContent = `${booking.booking_id} · ${booking.seat_id || booking.room_id || "Room booking"} · ${formatTime(booking.starts_at)}${booking.ends_at ? ` – ${formatTime(booking.ends_at)}` : ""}`;
+        $("conflict-bookings").append(item);
+      }
+      $("conflict-warning").hidden = false;
+    }
+    showError(error.message);
+  } finally {
+    actionBusy = false;
+    buttons.forEach((button) => { button.disabled = false; });
+  }
+}
+
+$("start-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (conflictToken && !$("confirm-cancellations").checked) {
+    showError("Confirm cancellation of the listed bookings, or leave the repair unstarted.");
+    return;
+  }
+  act("start", {
+    expected_completion: `${$("expected-completion").value}:00+08:00`,
+    occupant_decision: $("occupant-decision").value,
+    confirm_cancellations: Boolean(conflictToken && $("confirm-cancellations").checked),
+    conflict_token: conflictToken,
+  });
+});
+for (const id of ["expected-completion", "occupant-decision"]) $(id).addEventListener("input", resetConflicts);
+const forms = {
+  "complete-form": ["complete", () => ({ note: $("completion-note").value.trim() })],
+  "reject-form": ["reject", () => ({ reason: $("rejection-reason").value.trim() })],
+  "cancel-form": ["cancel", () => ({ reason: $("cancellation-reason").value.trim() })],
+  "rating-form": ["rating", () => ({ rating: Number($("rating-value").value), comment: $("rating-comment").value.trim() || null })],
+  "followup-form": ["followup", () => ({ description: $("followup-description").value.trim() })],
+};
+for (const [id, [action, payload]] of Object.entries(forms)) {
+  $(id).addEventListener("submit", (event) => { event.preventDefault(); act(action, payload()); });
+}
+$("accept-repair").addEventListener("click", () => act("accept", {}));
 
 $("report-form").addEventListener("submit", async (event) => {
   event.preventDefault();

@@ -61,6 +61,17 @@ class FakeD:
                     "password_change_required": False,
                 },
             )
+        if request.url.path == "/api/v1/repair-technicians":
+            if not set(user["roles"]) & {"dispatcher", "administrator"}:
+                return error(403, "PERMISSION_DENIED")
+            query = parse_qs(request.url.query.decode())
+            ref = query.get("reference", [None])[0]
+            items = [
+                {"id": u["id"], "identifier": u["identifier"]}
+                for u in USERS.values()
+                if "technician" in u["roles"] and (ref is None or ref in (u["id"], u["identifier"]))
+            ]
+            return httpx.Response(200, json={"items": items, "total": len(items)})
         if request.url.path == "/api/v1/rooms":
             if "no-catalogue" in user["roles"]:
                 return error(403, "PERMISSION_DENIED")

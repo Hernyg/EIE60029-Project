@@ -12,8 +12,16 @@ from dotenv import dotenv_values
 CONFIG_PATH = Path(__file__).resolve().parents[1] / ".env"
 
 
-def test_html_login_reaches_m3_without_a_browser_bearer_token():
+def load_config():
     config = dotenv_values(CONFIG_PATH)
+    for key in ("D_PORT", "M1_PORT", "M3_PORT", "POSTGRES_PORT"):
+        if os.getenv(key):
+            config[key] = os.environ[key]
+    return config
+
+
+def test_html_login_reaches_m3_without_a_browser_bearer_token():
+    config = load_config()
     origin = os.getenv("TEST_D_ORIGIN") or f"http://127.0.0.1:{config.get('D_PORT') or 8000}"
     with httpx.Client(base_url=origin) as browser:
         tickets = "/api/v1/repairs/tickets"
@@ -42,7 +50,8 @@ def test_html_login_reaches_m3_without_a_browser_bearer_token():
         assert report.json()["requester_id"] == "user-dispatcher"
         ticket = f"{tickets}/{report.json()['id']}"
         assert browser.get(ticket).status_code == 200
-        assert browser.post(f"{ticket}/start", headers=headers, json={}).status_code == 404
+        assert browser.post(f"{ticket}/start", json={}).status_code == 403
+        assert browser.post(f"{ticket}/start", headers=headers, json={}).status_code == 422
         assigned = browser.post(
             f"{ticket}/dispatch", headers=headers, json={"technician_id": "user-technician"}
         )
@@ -52,7 +61,7 @@ def test_html_login_reaches_m3_without_a_browser_bearer_token():
 
 
 def test_dispatcher_assigns_ticket_visible_to_technician():
-    config = dotenv_values(CONFIG_PATH)
+    config = load_config()
     with (
         httpx.Client(base_url=f"http://127.0.0.1:{config.get('D_PORT') or 8000}/api/v1") as d,
         httpx.Client(base_url=f"http://127.0.0.1:{config.get('M3_PORT') or 8002}/api/v1") as m3,
@@ -84,13 +93,14 @@ def test_dispatcher_assigns_ticket_visible_to_technician():
         )
         assert response.status_code == 201, response.text
         ticket = f"tickets/{response.json()['id']}"
-        assignment = {"technician_id": "user-technician"}
+        assignment = {"technician_id": "DEMO-TECHNICIAN-001"}
         assert m3.get(ticket, headers=technician).status_code == 404
         denied = m3.post(f"{ticket}/dispatch", headers=student, json=assignment)
         assert denied.status_code == 403, denied.text
         assert denied.json()["error"]["code"] == "PERMISSION_DENIED"
         dispatched = m3.post(f"{ticket}/dispatch", headers=dispatcher, json=assignment)
         assert dispatched.status_code == 200, dispatched.text
+        assert dispatched.json()["technician_id"] == "user-technician"
         visible = m3.get(ticket, headers=technician)
         assert visible.status_code == 200, visible.text
         assert visible.json()["status"] == "assigned"
@@ -105,7 +115,7 @@ def test_dispatcher_assigns_ticket_visible_to_technician():
     ],
 )
 def test_runtime_database_roles_are_isolated(user, password_key, own_db, other_db, query):
-    config = dotenv_values(CONFIG_PATH)
+    config = load_config()
     connection = {
         "host": "127.0.0.1",
         "port": config.get("POSTGRES_PORT") or 55432,

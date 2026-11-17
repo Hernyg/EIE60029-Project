@@ -1,6 +1,6 @@
 # M3 repair system requirements
 
-- **Status:** Draft, 25 October 2026; implementation and verification evidence pending.
+- **Status:** Owner policies updated 17 November 2026; core backend and browser verification recorded in [completion evidence](../evidence/m3-core-completion-2026-11-17.md). Cross-module dependencies and human acceptance remain open.
 - **Task / owner:** [EIE-53](https://linear.app/eie60029-group-7/issue/EIE-53) / Ayman.
 - **Sources:** User-requested policies, [assignment §2](../assignment/assignment-brief.en.md); [Chinese brief](../assignment/Pj-%E4%BB%BB%E5%8A%A1%E4%B9%A6.pdf) is authoritative.
 - **Reviewers:** Javid (M1), Natalia (M2), Herman (D); review pending.
@@ -12,11 +12,11 @@
   - **Acceptance:** authorized technicians can act within their agreed scope; students/teachers without repair permissions cannot, including through direct API requests.
 - **M3-R02 — Requester acceptance** *(requested policy)*
   - Technician marks work completed and awaiting acceptance. The original requester accepts or rejects it.
-  - Rejection returns the ticket for further repair handling; exact return state remains open.
+  - Rejection returns the ticket to `in_repair` (Ayman selected the draft default on 17 November 2026).
   - **Acceptance:** requester decisions are recorded; technicians cannot accept on the requester's behalf; conflicting decisions produce one outcome.
 - **M3-R03 — Automatic acceptance** *(requested policy)*
-  - Automatically accept completed work if the requester neither accepts nor rejects by a deadline; duration remains undecided.
-  - Proposed timer start: submission for acceptance, pending review.
+  - Automatically accept completed work if the requester neither accepts nor rejects within 48 elapsed hours after submission for acceptance (owner-selected default, 17 November 2026).
+  - Requester decisions require time strictly before the deadline; automatic acceptance is eligible at the deadline and runs on the next sweep. Release failure preserves pending state for retry.
   - **Acceptance:** no early automatic acceptance; prior rejection prevents it; each completion attempt has its own timer; retries/races produce one recorded outcome.
 - **M3-R04 — Booking overrides and occupants** *(requested policy)*
   - Technicians may choose to cancel affected student/teacher room or seat bookings to proceed with repair, after the M3-R06 warning and confirmation.
@@ -41,15 +41,15 @@
 
 ## Decisions still open
 
-- **Ayman/Herman:** acceptance deadline duration, elapsed versus service hours, start point and exact cutoff/race rule.
+- **Affected-owner review:** Ayman selected 48 elapsed hours from completion, a strict requester cutoff at the deadline, 4-calendar-hour dispatch and 24-calendar-hour start escalation, requester rejection returning to repair, and requester-only ratings within seven days. Consumer/team approval remains to be recorded.
 - **Ayman/team:** service hours, holidays and emergency/out-of-hours handling.
 - **Ayman/Herman:** who reports/dispatches, who receives the technician role and technician ticket/room scope.
 - **All owners:** affected periods/bookings, occupant notifications, existing classroom approvals, public contracts and failure/retry recovery when cancellations or room blocking only partially succeed.
-- **Ayman:** rejected-completion state, redispatch, cancellation, escalation threshold/recipient and evaluation policy; consult affected owners.
+- **Ayman/affected-owner review:** requester may cancel before repair starts; administrators may cancel before the acceptance stage with a reason. Original requester rates once, 1–5, within seven days of closure. Reassignment is limited to submitted/assigned tickets; repeated rejection escalates to administrator. These implemented draft rules still need team review.
 - **Ayman/Herman:** unavailable requesters, evaluation visibility and notification failures.
 
 ## Verification and review
 
-- Planned: permission/API/workflow tests; controllable-clock deadline tests; real M1/M2/D network tests for booking changes, overlapping restrictions, failures and retries; warning interface checks. No application tests run.
+- Executed checks and requirement-to-test links are in [completion evidence](../evidence/m3-core-completion-2026-11-17.md). Real D/M1 checks exist; real M2 and D notification/audit delivery checks remain blocked by unavailable interfaces.
 - Review displacement, safety while occupants remain, informed confirmation and privacy with Ayman/Javid/Natalia/Herman; responses pending.
-- Cross-module/shared changes require at least two approvals and consumer review. Human acceptance is required before committing.
+- Follow the current root AGENTS.md: at least one other team member approves every PR; choose an affected owner/consumer for shared changes. Human acceptance is required before committing.

@@ -96,3 +96,19 @@ def test_demo_seed_is_idempotent_and_valid(owner):
         ("rp-demo-2", "assigned"),
         ("rp-demo-3", "closed"),
     ]
+
+
+def test_dispatch_escalation_does_not_suppress_later_start_escalation(flow, clock, repairs):
+    ticket = flow.report()
+    clock.advance(hours=4)
+    assert repairs.sweep()["escalated"] == 1
+    flow.call(
+        "dispatcher",
+        "POST",
+        f"/tickets/{ticket}/dispatch",
+        200,
+        json={"technician_id": "user-technician"},
+    )
+    clock.advance(hours=24)
+    assert repairs.sweep()["escalated"] == 1
+    assert repairs.sweep()["escalated"] == 0
