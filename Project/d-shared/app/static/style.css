@@ -13,6 +13,7 @@ h1 { font-size: clamp(36px, 4.2vw, 54px); line-height: 1.13; font-weight: 600; l
 h2 { font-size: 26px; letter-spacing: -.7px; margin: 0 0 30px; font-weight: 600; }
 .intro > p:last-child, .description { color: #637166; font-size: 17px; line-height: 1.7; max-width: 700px; }
 .login-card { background: white; border: 1px solid #e0e5dd; padding: 38px; border-radius: 12px; }
+#password-panel { max-width: 560px; margin-inline: auto; }
 label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
 input { width: 100%; padding: 13px; border: 1px solid #b9c4b9; border-radius: 6px; margin-bottom: 24px; font: inherit; background: #fff; color: #21382e; }
 input:focus, button:focus-visible, a:focus-visible { outline: 3px solid #94b6a1; outline-offset: 3px; }
