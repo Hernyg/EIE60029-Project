@@ -85,3 +85,29 @@ def test_html_expiry_removes_room_data_and_requests_login(running_service, clock
         expect(page.get_by_role("alert")).to_contain_text("Your session ended")
         assert page.locator("tbody tr").count() == 0
         browser.close()
+
+
+def test_html_temporary_password_change_requires_fresh_login(running_service, owner):
+    with owner.begin() as connection:
+        connection.execute(
+            text("UPDATE d.users SET password_change_required=true WHERE id='user-student'")
+        )
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(running_service)
+        page.get_by_label("Login number").fill("DEMO-STUDENT-001")
+        page.get_by_label("Password", exact=True).fill("Synthetic-test-password-123!")
+        page.get_by_role("button", name="Log in", exact=True).click()
+        expect(page.get_by_role("heading", name="Change your temporary password")).to_be_visible()
+        expect(page.get_by_role("table")).not_to_be_visible()
+        page.reload()
+        page.get_by_label("Current password").fill("Synthetic-test-password-123!")
+        page.get_by_label("New password").fill("Synthetic-replacement-456!")
+        page.get_by_role("button", name="Change password").click()
+        expect(page.locator("#notice")).to_contain_text("Password changed")
+        expect(page.get_by_label("Login number")).to_be_editable()
+        page.get_by_label("Password", exact=True).fill("Synthetic-replacement-456!")
+        page.get_by_role("button", name="Log in", exact=True).click()
+        expect(page.get_by_role("table")).to_contain_text("Study Room 101")
+        browser.close()
