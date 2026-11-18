@@ -11,6 +11,8 @@ function showError(message) {
 }
 
 function showLogin() {
+  $("password-form").reset();
+  $("password-panel").hidden = true;
   $("login-panel").hidden = false;
   $("rooms-panel").hidden = true;
   $("account").hidden = true;
@@ -85,12 +87,19 @@ async function loadRooms() {
   }
 }
 
-async function showRooms() {
+async function showAccount() {
   const me = await api("/api/v1/auth/me");
   $("identity").textContent = me.identifier;
   $("login-panel").hidden = true;
-  $("rooms-panel").hidden = false;
   $("account").hidden = false;
+  $("repairs-link").hidden = me.password_change_required;
+  $("rooms-panel").hidden = me.password_change_required;
+  $("password-panel").hidden = !me.password_change_required;
+  if (me.password_change_required) {
+    $("identifier").value = me.identifier;
+    $("current-password").focus();
+    return;
+  }
   offset = 0;
   await loadRooms();
 }
@@ -98,15 +107,37 @@ async function showRooms() {
 $("login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("login").disabled = true;
+  $("notice").hidden = true;
   showError("");
   try {
     await api("/api/v1/auth/login", { method: "POST", body: JSON.stringify({
       identifier: $("identifier").value, password: $("password").value, transport: "cookie"
     }) });
     $("password").value = "";
-    await showRooms();
+    await showAccount();
   } catch (error) { showError(error.message); }
   finally { $("login").disabled = false; }
+});
+
+$("password-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("save-password").disabled = true;
+  showError("");
+  try {
+    await api("/api/v1/auth/password", { method: "POST", body: JSON.stringify({
+      current_password: $("current-password").value, new_password: $("new-password").value
+    }) });
+    showLogin();
+    $("notice").textContent = "Password changed. Log in with your new password.";
+    $("notice").hidden = false;
+    csrfToken = "";
+    await start();
+  } catch (error) {
+    if (error.status === 401) showLogin();
+    showError(error.message);
+  } finally {
+    $("save-password").disabled = false;
+  }
 });
 
 $("logout").addEventListener("click", async () => {
@@ -128,7 +159,7 @@ $("next").addEventListener("click", () => { offset += limit; loadRooms(); });
 async function start() {
   try {
     csrfToken = (await api("/api/v1/auth/csrf")).csrf_token;
-    try { await showRooms(); }
+    try { await showAccount(); }
     catch (error) { if (error.status !== 401) throw error; showLogin(); }
   } catch (error) { showError(error.message); }
   finally {
