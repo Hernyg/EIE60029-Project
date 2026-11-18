@@ -36,3 +36,33 @@ td small { display: block; color: #73806f; font-weight: 400; }
 footer { border-top: 1px solid #e0e5dd; color: #7c877b; font-size: 12px; padding: 25px 6vw; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 @media (max-width: 800px) { main { padding: 32px 20px; } .login-layout { grid-template-columns: 1fr; gap: 28px; } .login-card { padding: 28px; } .intro h1 { font-size: 38px; } .topbar { padding: 20px; } }
+
+/* Repairs */
+.panel { background: white; border: 1px solid #e0e5dd; border-radius: 12px; padding: 32px; margin: 32px 0; }
+.panel h2 { font-size: 22px; margin-bottom: 20px; }
+select, textarea { width: 100%; padding: 13px; border: 1px solid #b9c4b9; border-radius: 6px; margin-bottom: 24px; font: inherit; background: #fff; color: #21382e; }
+select:focus, textarea:focus { outline: 3px solid #94b6a1; outline-offset: 3px; }
+#report-form, #dispatch-form { max-width: 560px; }
+.list-heading h2 { margin: 0; font-size: 22px; }
+.list-tools { display: flex; align-items: center; gap: 12px; }
+.list-tools select { width: auto; margin: 0; padding: 10px; }
+#notice { border: 1px solid #b9d3c0; background: #edf6ef; color: #1f4a30; border-radius: 6px; padding: 16px; margin-bottom: 24px; }
+.badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 650; background: #edf1e8; color: #3f5a46; white-space: nowrap; }
+.badge-submitted { background: #fff4d6; color: #7a5a00; }
+.badge-assigned { background: #e3eefb; color: #1f4f82; }
+.badge-in_repair, .badge-pending_acceptance { background: #fde9d9; color: #8a4513; }
+.badge-closed { background: #e2f2e6; color: #1f5a33; }
+.badge-cancelled { background: #eee; color: #555; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 10px 24px; margin: 0 0 28px; font-size: 14px; }
+dt { font-weight: 650; color: #526350; }
+dd { margin: 0; overflow-wrap: anywhere; }
+.repairs-page .list-heading, .repairs-page .list-tools { flex-wrap: wrap; }
+.repairs-page table { min-width: 760px; }
+.repairs-page .panel form { max-width: 560px; }
+.repairs-page #ticket-history { padding-left: 20px; line-height: 1.6; overflow-wrap: anywhere; }
+.repairs-page #conflict-warning { padding: 16px; margin-bottom: 20px; background: #fff4d6; border-radius: 6px; }
+@media (max-width: 600px) {
+  .repairs-page .panel { padding: 20px; }
+  .repairs-page .list-tools { width: 100%; }
+  .repairs-page .list-tools select { flex: 1; min-width: 0; }
+}

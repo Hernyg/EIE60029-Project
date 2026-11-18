@@ -41,3 +41,13 @@ Errors use `{"error":{"code":"...","message":"..."}}`; validation never echoes p
 `/repairs` is a blank authenticated page linked from the shared HTML login. The same-origin browser routes are `GET` and `POST /api/v1/repairs/tickets`, `GET /api/v1/repairs/tickets/{ticket_id}`, and `POST /api/v1/repairs/tickets/{ticket_id}/dispatch`. They require the D session cookie. For `POST`, send JSON and the `X-CSRF-Token` returned by `/api/v1/auth/csrf` using the same origin.
 
 D converts the session cookie to a bearer credential for M3 on the server. M3 continues to authorize each repair action. D relays M3's JSON results and client errors, and returns `503 REPAIRS_UNAVAILABLE` when M3 cannot serve the request. Compose sets `D_M3_BASE_URL` to the internal M3 address. Browser clients keep using the shared D origin.
+# Repair technician directory — 17 November 2026
+
+`GET /api/v1/repair-technicians` requires a current dispatcher or administrator session;
+password-change-required accounts are denied. Returns only active accounts currently holding
+the technician role, as `{items: [{id, identifier}], total, limit, offset}`. It does not expose
+passwords, department data or full account records. Other roles receive 403; missing/invalid
+sessions receive 401. Optional `reference` matches an exact internal ID or login number.
+Pagination defaults to 100, bounded at 100, with offset up to 100000. No match returns an
+empty items list. M3 uses this public interface to validate assignment; the browser displays
+login numbers and submits canonical IDs. Shared contract addition: Herman review pending.

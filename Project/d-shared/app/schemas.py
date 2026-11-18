@@ -45,6 +45,18 @@ class RoomList(BaseModel):
     offset: int = Field(ge=0)
 
 
+class RepairTechnician(BaseModel):
+    id: str
+    identifier: str
+
+
+class RepairTechnicianList(BaseModel):
+    items: list[RepairTechnician]
+    total: int
+    limit: int
+    offset: int
+
+
 class ErrorDetail(BaseModel):
     code: str
     message: str

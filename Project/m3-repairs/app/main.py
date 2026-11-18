@@ -1,3 +1,4 @@
+import logging
 import threading
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -31,12 +32,14 @@ from app.workflow import Error, Repairs
 STATUS_FILTER = Query(
     pattern="^(submitted|assigned|in_repair|pending_acceptance|closed|cancelled)$"
 )
+logger = logging.getLogger(__name__)
 
 
 def create_app(settings=None, clock=None, http=None):
     """`http` lets tests route the real D/M1 clients through a controllable transport."""
     settings = settings or Settings()
     clock = clock or (lambda: datetime.now(UTC))
+    owns_http = http is None
     http = http or httpx.Client(timeout=settings.http_timeout_seconds)
     engine = create_engine(
         settings.database_url, pool_pre_ping=True, connect_args={"connect_timeout": 3}
@@ -52,19 +55,30 @@ def create_app(settings=None, clock=None, http=None):
     @asynccontextmanager
     async def lifespan(app):
         stop = threading.Event()
+        worker = None
         if settings.sweep_seconds:
 
             def loop():
                 while not stop.wait(settings.sweep_seconds):
                     try:
                         repairs.sweep()
-                    except Exception:  # keep sweeping; failures are visible in the event log
-                        pass
+                    except Exception as exc:
+                        # Do not log connection strings, ticket contents or credentials.
+                        logger.error(
+                            "M3 maintenance sweep failed (%s); retrying.", type(exc).__name__
+                        )
 
-            threading.Thread(target=loop, daemon=True).start()
-        yield
-        stop.set()
-        engine.dispose()
+            worker = threading.Thread(target=loop, name="m3-maintenance", daemon=True)
+            worker.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            if worker is not None:
+                worker.join()
+            if owns_http:
+                http.close()
+            engine.dispose()
 
     app = FastAPI(
         title="Campus M3 repairs service",

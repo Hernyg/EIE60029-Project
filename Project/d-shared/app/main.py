@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.schemas import ERROR_RESPONSES, Identity, LoginResult, RoomList
+from app.schemas import ERROR_RESPONSES, Identity, LoginResult, RepairTechnicianList, RoomList
 from app.settings import Settings
 
 ASSETS = Path(__file__).parent / "static"
@@ -352,6 +352,47 @@ def create_app(settings=None, clock=None):
             "offset": offset,
         }
 
+    @app.get(
+        "/api/v1/repair-technicians", response_model=RepairTechnicianList, responses=ERROR_RESPONSES
+    )
+    def repair_technicians(
+        reference: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 100,
+        offset: Annotated[int, Query(ge=0, le=100000)] = 0,
+        user=Depends(authenticate),
+        connection=Depends(database),
+    ):
+        if user["password_change_required"] or not set(user["roles"]) & {
+            "dispatcher",
+            "administrator",
+        }:
+            audit(connection, user["id"], "repair_technicians", "denied")
+            connection.commit()
+            raise Error(403, "PERMISSION_DENIED", "Only dispatchers may look up technicians.")
+        where = """u.active AND EXISTS (SELECT 1 FROM d.user_roles r
+                    WHERE r.user_id=u.id AND r.role_id='technician')"""
+        params = {"reference": reference, "limit": limit, "offset": offset}
+        if reference is not None:
+            where += " AND (u.id=:reference OR u.identifier=:reference)"
+        total = connection.execute(
+            text(f"SELECT count(*) FROM d.users u WHERE {where}"), params
+        ).scalar_one()
+        rows = (
+            connection.execute(
+                text(f"""SELECT u.id, u.identifier FROM d.users u
+            WHERE {where} ORDER BY u.identifier, u.id LIMIT :limit OFFSET :offset"""),
+                params,
+            )
+            .mappings()
+            .all()
+        )
+        return {
+            "items": [dict(row) for row in rows],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
     @app.get("/health/live")
     def live():
         return {"status": "ok"}
@@ -388,6 +429,14 @@ def create_app(settings=None, clock=None):
     @app.post("/api/v1/repairs/tickets", include_in_schema=False)
     @app.get("/api/v1/repairs/tickets/{ticket_id}", include_in_schema=False)
     @app.post("/api/v1/repairs/tickets/{ticket_id}/dispatch", include_in_schema=False)
+    @app.get("/api/v1/repairs/tickets/{ticket_id}/events", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/start", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/complete", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/accept", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/reject", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/cancel", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/rating", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/followup", include_in_schema=False)
     async def repair_tickets(request: Request, token=Depends(repair_session)):
         ticket_id = request.path_params.get("ticket_id")
         if ticket_id is not None and not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", ticket_id):

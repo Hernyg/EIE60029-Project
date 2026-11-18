@@ -197,3 +197,46 @@ def test_invalid_input_never_changes_state(flow):
     flow.call("student", "POST", f"/tickets/{ticket_id}/accept", 409)
     flow.call("tech", "POST", f"/tickets/{ticket_id}/start", 422, json={"expected_completion": "x"})
     assert flow.get(ticket_id)["status"] == "assigned"
+
+
+def test_whitespace_is_not_a_report_or_completion_or_rejection(flow):
+    flow.call(
+        "student", "POST", "/tickets", 422, json={"room_id": "room-demo-101", "description": "   "}
+    )
+    ticket = flow.started()
+    flow.call("tech", "POST", f"/tickets/{ticket}/complete", 422, json={"note": " \t "})
+    flow.call("tech", "POST", f"/tickets/{ticket}/complete", 200, json={"note": "Fixed"})
+    flow.call("student", "POST", f"/tickets/{ticket}/reject", 422, json={"reason": "   "})
+    assert flow.get(ticket)["status"] == "pending_acceptance"
+
+
+def test_dispatch_resolves_login_and_rejects_non_technicians(flow, d):
+    ticket = flow.report()
+    for reference in ["missing-user", "user-student"]:
+        response = flow.call(
+            "dispatcher",
+            "POST",
+            f"/tickets/{ticket}/dispatch",
+            422,
+            json={"technician_id": reference},
+        )
+        assert response.json()["error"]["code"] == "TECHNICIAN_NOT_FOUND"
+        assert flow.get(ticket)["status"] == "submitted"
+    d.down = True
+    flow.call(
+        "dispatcher",
+        "POST",
+        f"/tickets/{ticket}/dispatch",
+        503,
+        json={"technician_id": "user-technician"},
+    )
+    d.down = False
+    assigned = flow.call(
+        "dispatcher",
+        "POST",
+        f"/tickets/{ticket}/dispatch",
+        200,
+        json={"technician_id": "DEMO-TECH-001"},
+    ).json()
+    assert assigned["technician_id"] == "user-technician"
+    assert flow.get(ticket, who="tech")["id"] == ticket

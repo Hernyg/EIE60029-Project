@@ -1,0 +1,44 @@
+name: M3 repair workflow
+on:
+  pull_request:
+  push:
+    branches: [main, 'feature/**', 'fix/**']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.18'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.7'
+      - name: Start real local services with synthetic data
+        working-directory: Project
+        run: |
+          python d-shared/scripts/init_local.py
+          docker compose up --build -d --wait
+      - name: Verify M3 business rules, schema and contract
+        working-directory: Project/m3-repairs
+        run: |
+          uv sync --locked
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pytest -q
+          uv run python -m scripts.export_contract --check
+      - name: Verify authenticated browser and M3 to M1 flows
+        working-directory: Project/d-shared
+        run: |
+          uv sync --locked
+          uv run playwright install --with-deps chromium
+          uv run ruff check ../tests
+          uv run ruff format --check ../tests
+          uv run pytest -q ../tests/test_d_m3.py ../tests/test_repairs_ui.py ../tests/test_m3_m1.py
+      - name: Stop isolated services
+        if: always()
+        working-directory: Project
+        run: docker compose down

@@ -7,7 +7,7 @@ Status = Literal["submitted", "assigned", "in_repair", "pending_acceptance", "cl
 
 
 class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
 class ReportRequest(Strict):
@@ -111,4 +111,6 @@ class ErrorResult(BaseModel):
     error: ErrorDetail
 
 
-ERROR_RESPONSES = {code: {"model": ErrorResult} for code in [400, 401, 403, 404, 409, 422, 503]}
+ERROR_RESPONSES = {
+    code: {"model": ErrorResult} for code in [400, 401, 403, 404, 409, 422, 502, 503]
+}

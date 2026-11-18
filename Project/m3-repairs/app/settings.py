@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     # Placeholder: the service credential is still open (M1 proposal, SH-03).
     m1_service_token: str = Field(default="", repr=False)
     http_timeout_seconds: float = Field(default=3.0, gt=0)
-    # Proposed policy values (EIE-53 draft section 5); not agreed team policy.
+    # Ayman selected draft defaults on 17 November 2026; affected-owner review remains pending.
     acceptance_hours: int = Field(default=48, ge=1)
     dispatch_sla_hours: int = Field(default=4, ge=1)
     start_sla_hours: int = Field(default=24, ge=1)
