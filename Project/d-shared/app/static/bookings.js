@@ -255,6 +255,20 @@ function cancelNote(booking) {
 }
 
 const TONES = { upcoming: "ok", checked_in: "ok", completed: "muted", cancelled: "off" };
+const CANCEL_GRACE_MS = 15 * 60000; // M1_CANCEL_GRACE_MINUTES; M1 still enforces it
+
+// M1 does not yet move finished bookings to "completed" (check-in/checkout is later work),
+// so an "upcoming" booking whose time has passed is shown by its time instead.
+function displayStatus(booking) {
+  const now = Date.now();
+  if (booking.status === "upcoming" && new Date(booking.ends_at).getTime() <= now) return ["Ended", "muted"];
+  if (booking.status === "upcoming" && new Date(booking.starts_at).getTime() <= now) return ["In progress", "ok"];
+  return [STATUSES[booking.status] || booking.status, TONES[booking.status] || "muted"];
+}
+
+function cancellable(booking) {
+  return booking.status === "upcoming" && Date.now() < new Date(booking.starts_at).getTime() + CANCEL_GRACE_MS;
+}
 
 async function loadBookings() {
   $("loading").hidden = false;
@@ -275,7 +289,8 @@ async function loadBookings() {
       seat.append(room);
       cell(row, period(booking.starts_at, booking.ends_at));
       const status = cell(row, "");
-      status.append(badge(STATUSES[booking.status] || booking.status, TONES[booking.status] || "muted"));
+      const [label, tone] = displayStatus(booking);
+      status.append(badge(label, tone));
       const note = cancelNote(booking);
       if (note) {
         const small = document.createElement("small");
@@ -283,7 +298,7 @@ async function loadBookings() {
         status.append(small);
       }
       const action = cell(row, "");
-      if (booking.status === "upcoming") action.append(cancelButton(booking));
+      if (cancellable(booking)) action.append(cancelButton(booking));
       $("bookings").append(row);
     }
     $("empty").hidden = data.items.length !== 0;
