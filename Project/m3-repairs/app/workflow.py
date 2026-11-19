@@ -2,8 +2,8 @@
 
 Source: Notes/meetings/m3-repair-workflow-draft.md.
 
-Policies marked [Proposed] there (deadlines, escalation, rating window) are configurable settings,
-not agreed team policy. State changes that depend on M1 happen only after M1 confirms.
+Deadline/escalation/rating defaults were selected by Ayman on 17 November 2026 and remain
+configurable, pending affected-owner review. M1-dependent transitions await M1 confirmation.
 """
 
 import json
@@ -19,8 +19,8 @@ from app.clients import (
     Unavailable,
 )
 
-# Capabilities derived from D roles. D currently seeds only student, teacher and administrator;
-# `technician` and `dispatcher` roles must be added to D (owner: Herman).
+# Capabilities derived from D roles, including the seeded dispatcher and technician roles.
+# A permission-level contract and technician lookup still require D owner review.
 ROLE_CAPABILITIES = {
     "student": {"report"},
     "teacher": {"report"},
@@ -313,6 +313,21 @@ class Repairs:
                 )
             if ticket["status"] not in ("submitted", "assigned"):
                 self.invalid(conn, ticket, user, "M3-W-T02")
+            try:
+                resolved = self.directory.resolve_technician(user["authorization"], technician_id)
+            except Unauthenticated:
+                raise Error(
+                    401, "UNAUTHENTICATED", "Sign in again before assigning repairs."
+                ) from None
+            except (Forbidden, Unavailable):
+                raise Error(
+                    503,
+                    "TECHNICIAN_DIRECTORY_UNAVAILABLE",
+                    "Technicians cannot be verified right now. Try again.",
+                ) from None
+            if resolved is None:
+                raise Error(422, "TECHNICIAN_NOT_FOUND", "Choose an active repair technician.")
+            technician_id = resolved
             transition = "M3-W-T02" if ticket["status"] == "submitted" else "M3-W-T03"
             previous = ticket["technician_id"]
             self.update(
@@ -321,6 +336,10 @@ class Repairs:
                 status="assigned",
                 technician_id=technician_id,
                 assigned_at=self.clock(),
+                # Dispatch and start have separate overdue stages. Preserve reassignment state.
+                escalation_level=0
+                if ticket["status"] == "submitted"
+                else ticket["escalation_level"],
             )
             self.event(
                 conn,

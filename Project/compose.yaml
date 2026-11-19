@@ -81,6 +81,11 @@ services:
       M3_D_BASE_URL: http://d:8000
       M3_M1_BASE_URL: ${M3_M1_BASE_URL:-http://m1:8001}
       M3_M1_SERVICE_TOKEN: ${M3_M1_SERVICE_TOKEN:?Run scripts/init_local.py to add M1 credentials}
+      M3_SWEEP_SECONDS: ${M3_SWEEP_SECONDS:-60}
+      M3_ACCEPTANCE_HOURS: ${M3_ACCEPTANCE_HOURS:-48}
+      M3_DISPATCH_SLA_HOURS: ${M3_DISPATCH_SLA_HOURS:-4}
+      M3_START_SLA_HOURS: ${M3_START_SLA_HOURS:-24}
+      M3_RATING_DAYS: ${M3_RATING_DAYS:-7}
     ports: ["127.0.0.1:${M3_PORT:-8002}:8002"]
     depends_on:
       d: {condition: service_healthy}

@@ -4,6 +4,134 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Campus · Repairs</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/repairs.js" defer></script>
 </head>
-<body></body>
+<body class="repairs-page">
+  <header class="topbar">
+    <a class="brand" href="/">Campus<span>Resource platform</span></a>
+    <div id="account"><a href="/">Rooms</a><a href="/bookings">Seat bookings</a><span id="identity"></span><button id="logout" class="secondary">Log out</button></div>
+  </header>
+  <main>
+    <div id="error" role="alert" hidden></div>
+    <div id="notice" role="status" hidden></div>
+    <p class="eyebrow">Maintenance</p>
+    <h1>Repair tickets</h1>
+    <p id="role-description" class="description"></p>
+
+    <section id="report-panel" class="panel" hidden>
+      <h2>Report a fault</h2>
+      <form id="report-form">
+        <label for="report-room">Room</label>
+        <select id="report-room" required></select>
+        <label for="report-description">What is wrong?</label>
+        <textarea id="report-description" required maxlength="2000" rows="4"></textarea>
+        <label for="report-severity">Severity</label>
+        <select id="report-severity">
+          <option value="normal">Normal</option>
+          <option value="safety_hazard">Safety hazard</option>
+        </select>
+        <div id="on-behalf" hidden>
+          <label for="report-requester">Report on behalf of (user ID, optional)</label>
+          <input id="report-requester" maxlength="64" autocomplete="off">
+        </div>
+        <button id="report-submit" type="submit">Submit report</button>
+      </form>
+    </section>
+
+    <section id="tickets-panel">
+      <div class="list-heading">
+        <h2 id="list-title">Tickets</h2>
+        <div class="list-tools">
+          <label for="status-filter" class="sr-only">Filter by status</label>
+          <select id="status-filter">
+            <option value="">All statuses</option>
+            <option value="submitted">Submitted</option>
+            <option value="assigned">Assigned</option>
+            <option value="in_repair">In repair</option>
+            <option value="pending_acceptance">Awaiting acceptance</option>
+            <option value="closed">Closed</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+          <button id="refresh" class="secondary">Refresh</button>
+        </div>
+      </div>
+      <p id="count" aria-live="polite"></p>
+      <p id="loading" role="status" hidden>Loading tickets…</p>
+      <div class="table-wrap">
+        <table>
+          <caption class="sr-only">Repair tickets</caption>
+          <thead><tr><th>Ticket</th><th>Room</th><th>Status</th><th>Reported</th><th>Problem</th><th></th></tr></thead>
+          <tbody id="tickets"></tbody>
+        </table>
+      </div>
+      <p id="empty" hidden>No tickets to display.</p>
+      <nav class="pagination" aria-label="Ticket pages">
+        <button id="previous" class="secondary" disabled>Previous</button>
+        <span id="page-number"></span>
+        <button id="next" class="secondary" disabled>Next</button>
+      </nav>
+    </section>
+
+    <section id="detail-panel" class="panel" hidden aria-labelledby="detail-title">
+      <h2 id="detail-title">Ticket</h2>
+      <dl id="detail"></dl>
+      <form id="dispatch-form" hidden>
+        <label for="dispatch-technician">Technician</label>
+        <select id="dispatch-technician" required></select>
+        <p class="hint">Choose the technician by their login number.</p>
+        <button id="dispatch-submit" type="submit">Assign technician</button>
+      </form>
+      <form id="start-form" hidden>
+        <h3>Start repair</h3>
+        <p>The whole room stays unavailable until the repair passes acceptance.</p>
+        <label for="expected-completion">Expected completion (Shanghai time)</label>
+        <input id="expected-completion" type="datetime-local" required>
+        <label for="occupant-decision">Current occupants</label>
+        <select id="occupant-decision"><option value="leave">Must leave</option><option value="remain">May remain</option></select>
+        <div id="conflict-warning" role="alert" hidden>
+          <p>Starting this repair will cancel these bookings. Review the current list before confirming.</p>
+          <ul id="conflict-bookings"></ul>
+          <label><input id="confirm-cancellations" type="checkbox" style="width: auto"> I confirm cancellation of the listed bookings.</label>
+        </div>
+        <button type="submit" id="start-submit">Start repair</button>
+      </form>
+      <form id="complete-form" hidden>
+        <label for="completion-note">Completion note</label>
+        <textarea id="completion-note" required maxlength="2000" rows="3"></textarea>
+        <button type="submit">Mark repair complete</button>
+      </form>
+      <div id="acceptance-actions" hidden>
+        <p>Accept only after checking the repair. The room stays blocked while awaiting acceptance.</p>
+        <button id="accept-repair" type="button">Accept repair</button>
+        <form id="reject-form">
+          <label for="rejection-reason">Reason for rejection</label>
+          <textarea id="rejection-reason" required maxlength="2000" rows="3"></textarea>
+          <button type="submit" class="secondary">Reject completion</button>
+        </form>
+      </div>
+      <form id="cancel-form" hidden>
+        <label for="cancellation-reason">Cancellation reason</label>
+        <textarea id="cancellation-reason" required maxlength="2000" rows="2"></textarea>
+        <button type="submit" class="secondary">Cancel ticket</button>
+      </form>
+      <form id="rating-form" hidden>
+        <label for="rating-value">Rating (1–5)</label>
+        <select id="rating-value"><option value="5">5</option><option value="4">4</option><option value="3">3</option><option value="2">2</option><option value="1">1</option></select>
+        <label for="rating-comment">Rating comment</label>
+        <textarea id="rating-comment" maxlength="2000" rows="2"></textarea>
+        <button type="submit">Submit rating</button>
+      </form>
+      <form id="followup-form" hidden>
+        <label for="followup-description">Follow-up problem</label>
+        <textarea id="followup-description" required maxlength="2000" rows="3"></textarea>
+        <button type="submit" class="secondary">Report follow-up</button>
+      </form>
+      <h3>Ticket history</h3>
+      <p class="hint">Notifications are recorded for delivery; email delivery is not available yet.</p>
+      <ul id="ticket-history"></ul>
+    </section>
+  </main>
+  <footer>Campus Resource Service Platform</footer>
+</body>
 </html>

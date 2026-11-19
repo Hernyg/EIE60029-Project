@@ -12,7 +12,9 @@ Both transports use seven-day absolute expiry and current database permissions. 
 
 Browser initialization calls `GET /auth/csrf`. It returns a signed CSRF token and sets the matching cookie. Cookie/origin-based login/logout require `X-CSRF-Token`; signature, header/cookie match and exact configured origin are checked. Missing/forged tokens or foreign origins give `403 CSRF_REJECTED`. JSON non-browser clients without origin or ambient cookies do not need CSRF. No permissive CORS is configured. Reload after CSRF expiry or cross-tab token replacement.
 
-`GET /auth/me`: internal ID, identifier, department, roles, current permissions and password-change flag, without password/session secrets. `POST /auth/logout`: revoke this session, clear browser cookies, return 204. Later use of that credential gets 401. Password-change-required users can inspect identity/log out but receive `403 PASSWORD_CHANGE_REQUIRED` on room listing; recovery is later work.
+`GET /auth/me`: internal ID, identifier, department, roles, current permissions and password-change flag, without password/session secrets. `POST /auth/logout`: revoke this session, clear browser cookies, return 204. Later use of that credential gets 401. Password-change-required users receive `403 PASSWORD_CHANGE_REQUIRED` on room listing until they replace the temporary password.
+
+`POST /auth/password` (EIE-68, pending consumer review) accepts `current_password` and `new_password` for an authenticated account flagged for password change. Browser callers send the signed CSRF header. Replacement passwords must have 15–128 characters, contain a non-whitespace character and differ from the current password. Success returns 204, clears browser cookies and atomically replaces the hash, clears the flag and revokes all existing sessions. Sign in again with the new password. Wrong current passwords and accounts without the flag receive 403. Invalid replacement passwords receive 422. Attempts are bounded per account by the configured login attempt limit and window.
 
 Unknown/disabled/wrong-password accounts share a generic 401 error. Atomic PostgreSQL login counters enforce a fixed 60-second window, initially five attempts per IP/identifier pair and 30 per IP. All attempts count; configure limits through D settings. A throttle response is 429 with `Retry-After`.
 
@@ -47,3 +49,14 @@ D converts the session cookie to a bearer credential for M3 on the server. M3 co
 `/bookings` is the authenticated seat-booking page, linked from the room catalogue; without a session it redirects to `/`. It uses the same pattern as repairs. The same-origin routes are `GET /api/v1/reservations/availability`, `GET` and `POST /api/v1/reservations/bookings`, `GET /api/v1/reservations/bookings/{booking_id}` and `POST /api/v1/reservations/bookings/{booking_id}/cancel`. They map to the same paths under M1's `/api/v1` (see `m1-api.md`), require the D session cookie and, for `POST`, JSON plus `X-CSRF-Token`. A valid `Idempotency-Key` header (letters, digits and `-`, up to 128) is forwarded to M1 for booking retries.
 
 D converts the cookie to a bearer credential on the server; M1 still authorizes every action. D relays M1's JSON results and client errors and returns `503 RESERVATIONS_UNAVAILABLE` when M1 cannot serve the request. Compose sets `D_M1_BASE_URL` to the internal M1 address. The page itself shows booking to students and teachers only; other roles see a short notice.
+
+# Repair technician directory — 17 November 2026
+
+`GET /api/v1/repair-technicians` requires a current dispatcher or administrator session;
+password-change-required accounts are denied. Returns only active accounts currently holding
+the technician role, as `{items: [{id, identifier}], total, limit, offset}`. It does not expose
+passwords, department data or full account records. Other roles receive 403; missing/invalid
+sessions receive 401. Optional `reference` matches an exact internal ID or login number.
+Pagination defaults to 100, bounded at 100, with offset up to 100000. No match returns an
+empty items list. M3 uses this public interface to validate assignment; the browser displays
+login numbers and submits canonical IDs. Shared contract addition: Herman review pending.

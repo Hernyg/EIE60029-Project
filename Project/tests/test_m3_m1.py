@@ -12,8 +12,7 @@ from zoneinfo import ZoneInfo
 import httpx2 as httpx
 import psycopg
 import pytest
-from dotenv import dotenv_values
-from test_d_m3 import CONFIG_PATH
+from test_d_m3 import load_config
 
 ROOM = "room-demo-201"  # department-a room; DEMO-STUDENT-001 belongs to department-a
 SEAT = "seat-demo-201-02"
@@ -35,7 +34,7 @@ def ports(config, key, default):
 
 
 def test_repair_cancels_booking_blocks_room_and_acceptance_reopens():
-    config = dotenv_values(CONFIG_PATH)
+    config = load_config()
     base = "http://127.0.0.1:{}/api/v1"
     with (
         httpx.Client(base_url=base.format(ports(config, "D_PORT", 8000))) as d,
@@ -109,6 +108,28 @@ def test_repair_cancels_booking_blocks_room_and_acceptance_reopens():
         assert confirmed.status_code == 200, confirmed.text
         assert confirmed.json()["status"] == "in_repair"
 
+        overlapping = m3.post(
+            "tickets",
+            headers=dispatcher,
+            json={
+                "requester_id": "user-student",
+                "room_id": ROOM,
+                "description": f"Synthetic overlapping repair check {uuid4()}",
+            },
+        )
+        assert overlapping.status_code == 201, overlapping.text
+        second_ticket = overlapping.json()["id"]
+        assert (
+            m3.post(
+                f"tickets/{second_ticket}/dispatch",
+                headers=dispatcher,
+                json={"technician_id": "user-technician"},
+            ).status_code
+            == 200
+        )
+        second_start = m3.post(f"tickets/{second_ticket}/start", headers=technician, json=start)
+        assert second_start.status_code == 200, second_start.text
+
         cancelled = m1.get(f"bookings/{booking}", headers=student).json()
         assert cancelled["status"] == "cancelled"
         assert cancelled["cancelled_by_source_module"] == "M3_REPAIR"
@@ -138,10 +159,26 @@ def test_repair_cancels_booking_blocks_room_and_acceptance_reopens():
         assert all(
             {"source": "M3_REPAIR", "record_id": ticket} not in s["reasons"] for s in reopened
         )
+        assert all(
+            not s["reservable"]
+            and {"source": "M3_REPAIR", "record_id": second_ticket} in s["reasons"]
+            for s in reopened
+        )
+        assert (
+            m3.post(
+                f"tickets/{second_ticket}/complete",
+                headers=technician,
+                json={"note": "Second repair verified"},
+            ).status_code
+            == 200
+        )
+        assert m3.post(f"tickets/{second_ticket}/accept", headers=student).status_code == 200
+        final = m1.get("availability", headers=student, params=window).json()["seats"]
+        assert all(s["reservable"] for s in final)
 
 
 def test_m1_runtime_role_is_isolated():
-    config = dotenv_values(CONFIG_PATH)
+    config = load_config()
     connection = {
         "host": "127.0.0.1",
         "port": config.get("POSTGRES_PORT") or 55432,

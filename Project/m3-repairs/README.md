@@ -36,7 +36,7 @@ All endpoints need `Authorization: Bearer <D session token>`; M3 asks D `GET /ap
 - **State changes follow M1.** `start` does not mark `in_repair` until M1 confirms the restriction; `accept`/auto-accept/admin cancel do not close the ticket until M1 confirms the release. If M1 is down the room stays blocked and the call can be retried (M1 keys restrictions by ticket ID). A lost response is recovered by reading M1's status before sending again.
 - **Locking.** Every action locks the ticket row, so simultaneous accept/auto-accept produce one outcome and one release.
 - **Denials are audited** in `m3.ticket_events` (actor, transition, code). Notifications are written to `m3.notification_outbox`; delivery through D does not exist yet.
-- **Time rules use `M3_*` settings**: `ACCEPTANCE_HOURS=48`, `DISPATCH_SLA_HOURS=4`, `START_SLA_HOURS=24`, `FOLLOWUP_DAYS=7`, `RATING_DAYS=7`. SLAs use calendar hours; service hours/holidays are not modelled.
+- **Time rules use `M3_*` settings**: `ACCEPTANCE_HOURS=48`, `DISPATCH_SLA_HOURS=4`, `START_SLA_HOURS=24`, `FOLLOWUP_DAYS=7`, `RATING_DAYS=7`. Ayman selected these draft defaults on 17 November 2026; all-team agreement is not claimed. SLAs use calendar hours; service hours/holidays are not modelled. Compose enables the sweep every 60 seconds, with failure logging and graceful worker shutdown. Direct service startup keeps it disabled unless `M3_SWEEP_SECONDS` is configured.
 
 ## Local Compose
 
@@ -56,13 +56,21 @@ uv sync --locked
 uv run ruff check .
 uv run ruff format --check .
 uv run pytest -q
+uv run python -m scripts.export_contract --check
 ```
 
 The suite creates a disposable database and creates the `m3_owner`/`m3_app` roles if they do not exist. It never touches the `campus` database. Generate the M3 credentials in `Project/.env` before running the tests so the suite and Compose use matching credentials.
 
+## Browser, contracts and integration
+
+- `/repairs` on D provides reporting/dispatch, assigned-technician start with explicit refreshed conflict confirmation, completion, requester acceptance/rejection, cancellation, rating, follow-up and ticket history. D forwards only allowed ticket routes using the session and CSRF guards. No browser bearer storage is used.
+- [M3 contract](../contracts/m3-api.md) and [generated OpenAPI](../contracts/m3-openapi.json) document request/response shapes, timing, authorization and remaining dependencies.
+- Real D→M3→M1 network and browser checks live in `Project/tests/`. The M3 GitHub Actions workflow runs real PostgreSQL business-rule/migration tests, contract checks and the live flows. Remote CI success requires a pushed commit; no remote pass is claimed for uncommitted work.
+
 ## Not done / needs other owners
 
-- **M1 contract is a proposal.** Wire format follows `Notes/decisions/m1-availability-contract-proposal.md`. The M1 service credential, the shape of `CONFLICTS_CHANGED` and `GET` status bodies, and `ends_at: null` are assumptions. No test has run against a real M1.
+- M1 integration is now exercised against the real service. Consumer approval and complete team integration acceptance remain review work.
 - **M2 coordination is not implemented** (approved whole-room bookings are not listed or cancelled; no M2 interface exists).
-- **Technician existence is not verified** at dispatch (D has no user lookup API).
-- No HTML screens, no `contracts/m3-api.md`/OpenAPI export, and no M3 CI workflow.
+- Dispatch resolves login numbers or internal IDs through D's protected technician directory; inactive/non-technician accounts are rejected. The browser lists technicians by login number. This shared API addition requires Herman's review.
+- Notifications remain in the durable outbox and audit events remain local to M3; D delivery/ingestion interfaces are not available.
+- Optional agent integration is gated on the team's core integration completion; cloud deployment is separate team work.

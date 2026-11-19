@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.schemas import ERROR_RESPONSES, Identity, LoginResult, RoomList
+from app.schemas import ERROR_RESPONSES, Identity, LoginResult, RepairTechnicianList, RoomList
 from app.settings import Settings
 
 ASSETS = Path(__file__).parent / "static"
@@ -37,6 +37,12 @@ class Login(BaseModel):
     identifier: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=1, max_length=128)
     transport: Literal["cookie", "bearer"] = "cookie"
+
+
+class PasswordChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=15, max_length=128)
 
 
 def digest(value):
@@ -209,20 +215,8 @@ def create_app(settings=None, clock=None):
         )
         return {"csrf_token": token}
 
-    @app.post(
-        "/api/v1/auth/login",
-        response_model=LoginResult,
-        response_model_exclude_none=True,
-        responses=ERROR_RESPONSES,
-    )
-    def login(payload: Login, request: Request, response: Response, connection=Depends(database)):
-        csrf_guard(request)
-        now = clock()
-        ip = request.client.host if request.client else "unknown"
-        for key, limit in [
-            ("ip:" + ip, settings.ip_login_limit),
-            (ip + ":" + payload.identifier, settings.login_limit),
-        ]:
+    def throttle(connection, now, buckets):
+        for key, limit in buckets:
             attempts = connection.execute(
                 text("""INSERT INTO d.login_buckets
               (key, started_at, attempts) VALUES (:key, :now, 1)
@@ -246,9 +240,28 @@ def create_app(settings=None, clock=None):
                     "Too many login attempts; try again shortly.",
                     {"Retry-After": str(settings.login_window_seconds)},
                 )
+
+    @app.post(
+        "/api/v1/auth/login",
+        response_model=LoginResult,
+        response_model_exclude_none=True,
+        responses=ERROR_RESPONSES,
+    )
+    def login(payload: Login, request: Request, response: Response, connection=Depends(database)):
+        csrf_guard(request)
+        now = clock()
+        ip = request.client.host if request.client else "unknown"
+        throttle(
+            connection,
+            now,
+            [
+                ("ip:" + ip, settings.ip_login_limit),
+                (ip + ":" + payload.identifier, settings.login_limit),
+            ],
+        )
         user = (
             connection.execute(
-                text("SELECT * FROM d.users WHERE identifier=:identifier"),
+                text("SELECT * FROM d.users WHERE identifier=:identifier FOR NO KEY UPDATE"),
                 {"identifier": payload.identifier},
             )
             .mappings()
@@ -316,10 +329,69 @@ def create_app(settings=None, clock=None):
         )
         audit(connection, user["id"], "logout", "allowed")
         connection.commit()
+        return signed_out()
+
+    def signed_out():
         response = Response(status_code=204)
         response.delete_cookie(SESSION_COOKIE)
         response.delete_cookie(CSRF_COOKIE)
         return response
+
+    @app.post("/api/v1/auth/password", status_code=204, responses=ERROR_RESPONSES)
+    def change_password(
+        payload: PasswordChange,
+        request: Request,
+        user=Depends(authenticate),
+        connection=Depends(database),
+    ):
+        csrf_guard(request)
+        throttle(connection, clock(), [("password-change:" + user["id"], settings.login_limit)])
+        # Login takes the same lock before verifying a password and issuing a session.
+        account = (
+            connection.execute(
+                text("SELECT * FROM d.users WHERE id=:id FOR NO KEY UPDATE"),
+                {"id": user["id"]},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if account is None or not account["active"]:
+            raise Error(401, "UNAUTHENTICATED", "A valid session is required.")
+        now = clock()
+        session = connection.execute(
+            text("""SELECT token_hash FROM d.sessions WHERE token_hash=:hash
+            AND revoked_at IS NULL AND expires_at > :now FOR UPDATE"""),
+            {"hash": user["token_hash"], "now": now},
+        ).scalar_one_or_none()
+        if session is None:
+            raise Error(401, "UNAUTHENTICATED", "A valid session is required.")
+        if not account["password_change_required"]:
+            raise Error(
+                403, "PASSWORD_CHANGE_NOT_REQUIRED", "This account has no temporary password."
+            )
+        try:
+            valid = hasher.verify(account["password_hash"], payload.current_password)
+        except (VerificationError, InvalidHashError):
+            valid = False
+        if not valid:
+            audit(connection, user["id"], "password.change", "denied")
+            connection.commit()
+            raise Error(403, "INVALID_CURRENT_PASSWORD", "The current password is incorrect.")
+        if payload.new_password == payload.current_password or not payload.new_password.strip():
+            raise Error(422, "INVALID_NEW_PASSWORD", "Choose a different, non-blank password.")
+        connection.execute(
+            text("""UPDATE d.users SET password_hash=:hash, password_change_required=false
+            WHERE id=:user"""),
+            {"hash": hasher.hash(payload.new_password), "user": user["id"]},
+        )
+        connection.execute(
+            text("""UPDATE d.sessions SET revoked_at=:now WHERE user_id=:user
+            AND revoked_at IS NULL"""),
+            {"now": now, "user": user["id"]},
+        )
+        audit(connection, user["id"], "password.change", "allowed")
+        connection.commit()
+        return signed_out()
 
     @app.get("/api/v1/rooms", response_model=RoomList, responses=ERROR_RESPONSES)
     def rooms(
@@ -347,6 +419,47 @@ def create_app(settings=None, clock=None):
         )
         return {
             "items": [{**row, "time_zone": "Asia/Shanghai"} for row in rows],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+    @app.get(
+        "/api/v1/repair-technicians", response_model=RepairTechnicianList, responses=ERROR_RESPONSES
+    )
+    def repair_technicians(
+        reference: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 100,
+        offset: Annotated[int, Query(ge=0, le=100000)] = 0,
+        user=Depends(authenticate),
+        connection=Depends(database),
+    ):
+        if user["password_change_required"] or not set(user["roles"]) & {
+            "dispatcher",
+            "administrator",
+        }:
+            audit(connection, user["id"], "repair_technicians", "denied")
+            connection.commit()
+            raise Error(403, "PERMISSION_DENIED", "Only dispatchers may look up technicians.")
+        where = """u.active AND EXISTS (SELECT 1 FROM d.user_roles r
+                    WHERE r.user_id=u.id AND r.role_id='technician')"""
+        params = {"reference": reference, "limit": limit, "offset": offset}
+        if reference is not None:
+            where += " AND (u.id=:reference OR u.identifier=:reference)"
+        total = connection.execute(
+            text(f"SELECT count(*) FROM d.users u WHERE {where}"), params
+        ).scalar_one()
+        rows = (
+            connection.execute(
+                text(f"""SELECT u.id, u.identifier FROM d.users u
+            WHERE {where} ORDER BY u.identifier, u.id LIMIT :limit OFFSET :offset"""),
+                params,
+            )
+            .mappings()
+            .all()
+        )
+        return {
+            "items": [dict(row) for row in rows],
             "total": total,
             "limit": limit,
             "offset": offset,
@@ -421,6 +534,14 @@ def create_app(settings=None, clock=None):
     @app.post("/api/v1/repairs/tickets", include_in_schema=False)
     @app.get("/api/v1/repairs/tickets/{ticket_id}", include_in_schema=False)
     @app.post("/api/v1/repairs/tickets/{ticket_id}/dispatch", include_in_schema=False)
+    @app.get("/api/v1/repairs/tickets/{ticket_id}/events", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/start", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/complete", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/accept", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/reject", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/cancel", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/rating", include_in_schema=False)
+    @app.post("/api/v1/repairs/tickets/{ticket_id}/followup", include_in_schema=False)
     async def repair_tickets(request: Request, token=Depends(repair_session)):
         ticket_id = request.path_params.get("ticket_id")
         if ticket_id is not None and not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", ticket_id):
