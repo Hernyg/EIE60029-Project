@@ -27,6 +27,7 @@ class AvailabilityRejected(Exception):
 class Conflicts:
     bookings: list = field(default_factory=list)
     token: str = ""
+    restrictions: list = field(default_factory=list)
 
 
 class ConflictsChanged(Exception):
@@ -51,7 +52,12 @@ def _conflicts(body):
     """M1 returns the fresh list with the error. Accept details or top-level placement."""
     details = ((body.get("error") or {}).get("details")) or {}
     source = details if "bookings" in details or "conflict_token" in details else body
-    return Conflicts(list(source.get("bookings", [])), str(source.get("conflict_token", "")))
+    bookings, restrictions = source.get("bookings", []), source.get("restrictions", [])
+    if not isinstance(bookings, list) or not isinstance(restrictions, list):
+        raise Unavailable("Unexpected M1 conflict response")
+    if any(not isinstance(item, dict) for item in bookings + restrictions):
+        raise Unavailable("Unexpected M1 conflict entries")
+    return Conflicts(bookings, str(source.get("conflict_token", "")), restrictions)
 
 
 class DirectoryClient:
@@ -85,6 +91,7 @@ class DirectoryClient:
             "identifier": body.get("identifier"),
             "roles": list(body.get("roles", [])),
             "permissions": list(body.get("permissions", [])),
+            "password_change_required": bool(body.get("password_change_required", False)),
         }
 
     def room_exists(self, authorization, room_id):
@@ -148,7 +155,16 @@ class AvailabilityClient:
         if response.status_code != 200:
             code, message = _error_code(_json(response))
             raise AvailabilityRejected(response.status_code, code, message)
-        return _conflicts(_json(response))
+        body = _json(response)
+        if (
+            not isinstance(body, dict)
+            or "restrictions" not in body
+            or "bookings" not in body
+            or not isinstance(body.get("conflict_token"), str)
+            or not body["conflict_token"]
+        ):
+            raise Unavailable("Incomplete M1 conflict response")
+        return _conflicts(body)
 
     def restrict(self, ticket_id, room_id, starts_at, *, occupants, token, reason, acting_user):
         """Create the room restriction. The caller's ticket ID is the idempotency key."""

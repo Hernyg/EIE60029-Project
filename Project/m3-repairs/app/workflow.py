@@ -7,7 +7,7 @@ configurable, pending affected-owner review. M1-dependent transitions await M1 c
 """
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import text
 
@@ -59,6 +59,12 @@ class Repairs:
             raise Error(401, "UNAUTHENTICATED", "A valid session is required.") from None
         except (Unavailable, Forbidden):
             raise Error(503, "IDENTITY_UNAVAILABLE", "Identity service unavailable.") from None
+        if user.get("password_change_required"):
+            raise Error(
+                403,
+                "PASSWORD_CHANGE_REQUIRED",
+                "Change your temporary password before using repairs.",
+            )
         user["authorization"] = authorization
         return user, capabilities(user)
 
@@ -391,9 +397,35 @@ class Repairs:
                 self.start_failed(conn, ticket, user, exc)
             adopted = bool(existing) and existing.get("status") == "active"
             if adopted:
+                if (
+                    existing.get("room_id") != ticket["room_id"]
+                    or existing.get("ends_at") is not None
+                ):
+                    self.start_failed(
+                        conn, ticket, user, Unavailable("Unexpected repair restriction")
+                    )
+                try:
+                    now = datetime.fromisoformat(existing["starts_at"])
+                    occupants = {"end": "leave", "remain": "remain"}[
+                        existing["checked_in_occupants"]
+                    ]
+                    if now.tzinfo is None:
+                        raise ValueError("Missing restriction timezone")
+                except (KeyError, ValueError, TypeError):
+                    self.start_failed(
+                        conn, ticket, user, Unavailable("Invalid repair recovery data")
+                    )
                 cancelled = list(existing.get("cancelled_bookings", []))
             else:
+                occupants = payload.occupant_decision
                 cancelled = self.restrict_room(conn, ticket, user, payload, now)
+            # A classroom approval can race the first preview. M1's room lock means that,
+            # once our protection exists, new overlapping M2 approvals are refused by M1.
+            try:
+                current = self.availability.preview(ticket["room_id"], now, user["id"])
+            except (Unavailable, AvailabilityRejected) as exc:
+                self.start_failed(conn, ticket, user, exc)
+            self.require_classroom_coordination(conn, ticket, user, current, protected=True)
             confirmed_by = user["id"] if cancelled else None
             self.update(
                 conn,
@@ -401,7 +433,7 @@ class Repairs:
                 status="in_repair",
                 started_at=now,
                 expected_completion=payload.expected_completion,
-                occupant_decision=payload.occupant_decision,
+                occupant_decision=occupants,
                 cancelled_bookings=cancelled,
                 cancellations_confirmed_by=confirmed_by,
             )
@@ -416,7 +448,7 @@ class Repairs:
                 {
                     "cancelled_booking_ids": [b.get("booking_id") for b in cancelled],
                     "confirmed_by": confirmed_by,
-                    "occupant_decision": payload.occupant_decision,
+                    "occupant_decision": occupants,
                     "adopted_existing_restriction": adopted,
                 },
             )
@@ -430,6 +462,7 @@ class Repairs:
             conflicts = self.availability.preview(ticket["room_id"], now, user["id"])
         except (Unavailable, AvailabilityRejected) as exc:
             self.start_failed(conn, ticket, user, exc)
+        self.require_classroom_coordination(conn, ticket, user, conflicts, protected=False)
         if conflicts.bookings and not (
             payload.confirm_cancellations and payload.conflict_token == conflicts.token
         ):
@@ -459,6 +492,33 @@ class Repairs:
         except (Unavailable, AvailabilityRejected) as exc:
             self.start_failed(conn, ticket, user, exc)
 
+    def require_classroom_coordination(self, conn, ticket, user, conflicts, *, protected):
+        classrooms = [r for r in conflicts.restrictions if r.get("source_module") == "M2_APPROVAL"]
+        if not classrooms:
+            return
+        details = {"classroom_reservations": classrooms, "room_protected": protected}
+        self.event(
+            conn,
+            ticket["id"],
+            user["id"],
+            "M3-M2-COORDINATION",
+            ticket["status"],
+            ticket["status"],
+            "failed",
+            details,
+        )
+        conn.commit()
+        message = (
+            "Approved classroom bookings need confirmed cancellation by the classroom service "
+            "before repair can start."
+        )
+        if protected:
+            message += (
+                " Repair protection remains active; retry after coordination "
+                "or cancel the repair ticket."
+            )
+        raise Error(409, "CLASSROOM_COORDINATION_REQUIRED", message, details)
+
     def start_failed(self, conn, ticket, user, exc):
         self.event(
             conn,
@@ -479,7 +539,10 @@ class Repairs:
                 {"upstream_code": exc.code},
             ) from None
         raise Error(
-            503, "AVAILABILITY_UNAVAILABLE", "M1 is unavailable; repair was not started. Retry."
+            503,
+            "AVAILABILITY_UNAVAILABLE",
+            "M1 could not confirm the result. Repair is not marked started; "
+            "retry to reconcile its room protection.",
         ) from None
 
     # ---- T05 complete ---------------------------------------------------------------------
@@ -700,7 +763,7 @@ class Repairs:
                     "PERMISSION_DENIED",
                     "You cannot cancel this ticket.",
                 )
-            if status == "in_repair":
+            if status in ("assigned", "in_repair"):
                 try:
                     self.availability.release(ticket_id, "M3_CANCELLED", user["id"])
                 except (Unavailable, AvailabilityRejected) as exc:

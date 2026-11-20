@@ -58,7 +58,7 @@ class FakeD:
                     **user,
                     "department_id": None,
                     "permissions": [],
-                    "password_change_required": False,
+                    "password_change_required": user.get("password_change_required", False),
                 },
             )
         if request.url.path == "/api/v1/repair-technicians":
@@ -89,6 +89,8 @@ class FakeM1:
 
     def __init__(self):
         self.bookings = []  # {"booking_id", "room_id", "seat_id", ...}
+        self.classrooms = []
+        self.classroom_after_put = None
         self.restrictions = {}  # ticket id -> {"body", "status", "cancelled_bookings"}
         self.tombstones = set()
         self.calls = []  # (method, path, headers, query, body)
@@ -104,7 +106,7 @@ class FakeM1:
         return {
             "room_id": room_id,
             "bookings": [dict(b) for b in self.bookings if b["room_id"] == room_id],
-            "restrictions": [],
+            "restrictions": list(self.classrooms),
             "conflict_token": self.token(room_id),
         }
 
@@ -164,6 +166,9 @@ class FakeM1:
             "status": "active",
             "cancelled_bookings": cancelled,
         }
+        if self.classroom_after_put is not None:
+            self.classrooms.append(self.classroom_after_put)
+            self.classroom_after_put = None
         if self.lose_next_put_response:
             self.lose_next_put_response = False
             raise httpx.ReadTimeout("response lost after M1 committed")

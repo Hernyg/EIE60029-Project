@@ -11,6 +11,7 @@ const STATUS = {
 const REPORTERS = ["student", "teacher", "dispatcher", "administrator"];
 const DISPATCHERS = ["dispatcher", "administrator"];
 const ACTIONS = {
+  "M3-M2-COORDINATION": "Classroom coordination required",
   "M3-W-T01": "Fault reported", "M3-W-T02": "Technician assigned", "M3-W-T03": "Technician reassigned",
   "M3-W-T04": "Repair started", "M3-W-T05": "Completion submitted", "M3-W-T06": "Repair accepted",
   "M3-W-T07": "Repair automatically accepted", "M3-W-T08": "Completion rejected",
@@ -51,6 +52,7 @@ async function api(path, options = {}) {
     error.code = data.error?.code;
     error.details = data.error?.details;
     if (response.status === 401) window.location.assign("/");
+    if (error.code === "PASSWORD_CHANGE_REQUIRED") window.location.assign("/");
     throw error;
   }
   return response.status === 204 ? null : response.json();
@@ -243,6 +245,8 @@ async function showTicket(id) {
 }
 
 function resetConflicts() {
+  $("classroom-warning").hidden = true;
+  $("classroom-reservations").replaceChildren();
   conflictToken = null;
   $("conflict-warning").hidden = true;
   $("conflict-bookings").replaceChildren();
@@ -267,6 +271,18 @@ async function act(action, payload) {
     await loadTickets();
     await showTicket(ticket.id);
   } catch (error) {
+    if (action === "start" && error.code === "CLASSROOM_COORDINATION_REQUIRED" && selectedId === ticketId) {
+      resetConflicts();
+      $("classroom-guidance").textContent = error.details?.room_protected
+        ? "Repair has not started. Room protection remains active while these classroom bookings are resolved."
+        : "Repair has not started and no bookings were cancelled. Resolve these classroom bookings first.";
+      for (const reservation of error.details?.classroom_reservations || []) {
+        const item = document.createElement("li");
+        item.textContent = `${reservation.source_record_id} · ${formatTime(reservation.starts_at)} – ${formatTime(reservation.ends_at)}`;
+        $("classroom-reservations").append(item);
+      }
+      $("classroom-warning").hidden = false;
+    }
     if (action === "start" && error.code === "CONFLICTS_REQUIRE_CONFIRMATION" && selectedId === ticketId) {
       resetConflicts();
       conflictToken = error.details?.conflict_token || null;

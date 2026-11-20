@@ -41,6 +41,20 @@
 
 ## Decisions still open
 
+### 20 November M2 coordination review
+
+Natalia's request is addressed on the M3 side by preserving classroom conflict references,
+pausing start before a conflicting approval, detecting an approval race after protection,
+and retaining source-specific protection until coordination or safe cancellation.
+`CLASSROOM_COORDINATION_REQUIRED` distinguishes this from student-booking confirmation.
+Recovery preserves the original occupant choice and start time. D's temporary-password
+gate is enforced in repair endpoints. See [current evidence](../evidence/eie-48-m3-coordination-2026-11-20.md).
+
+The [consumer proposal](../../Project/contracts/m2-m3-repair-coordination-proposal.md)
+recommends M3 initiating an explicitly confirmed request, M2 performing its cancellation
+and own-source release, and M3 waiting for durable confirmation. Actual M2 calls, shared
+authentication, notifications and final team contract agreement remain incomplete.
+
 - **Affected-owner review:** Ayman selected 48 elapsed hours from completion, a strict requester cutoff at the deadline, 4-calendar-hour dispatch and 24-calendar-hour start escalation, requester rejection returning to repair, and requester-only ratings within seven days. Consumer/team approval remains to be recorded.
 - **Ayman/team:** service hours, holidays and emergency/out-of-hours handling.
 - **Ayman/Herman:** who reports/dispatches, who receives the technician role and technician ticket/room scope.

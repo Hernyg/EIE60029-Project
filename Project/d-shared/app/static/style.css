@@ -62,6 +62,9 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .repairs-page .panel form { max-width: 560px; }
 .repairs-page #ticket-history { padding-left: 20px; line-height: 1.6; overflow-wrap: anywhere; }
 .repairs-page #conflict-warning { padding: 16px; margin-bottom: 20px; background: #fff4d6; border-radius: 6px; }
+.repairs-page #classroom-warning { padding: 16px; margin-bottom: 20px; background: #fff4d6; border-radius: 6px; }
+.repairs-page #classroom-reservations { overflow-wrap: anywhere; }
+.repairs-page #confirm-cancellations { width: auto; margin-bottom: 0; }
 @media (max-width: 600px) {
   .repairs-page .panel { padding: 20px; }
   .repairs-page .list-tools { width: 100%; }
