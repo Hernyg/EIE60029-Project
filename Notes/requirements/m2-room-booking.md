@@ -32,15 +32,18 @@
 
 The following workflow is a proposal for EIE-52, not an agreed policy. Approval roles, stage timeouts, editing and withdrawal rules require team confirmation.
 
+The proposed workflow uses a room administrator as the first approver. A second approval from the campus space administrator is required only when the room's approval policy specifies it. M2 must support multilevel approval as required by the assignment. The exact approval structure remains subject to team confirmation.
+
 ```mermaid
 flowchart TD
     A[Teacher submits application] --> B[Validate teacher permissions and room details]
     B -->|Invalid or unauthorized| C[Request rejected without creating application]
     B -->|Valid| D[Pending level 1 approval]
-    D -->|Approved by level 1| E[Pending level 2 approval]
+    D -->|Level 1 approved; level 2 required by room policy| E[Pending level 2 approval]
+    D -->|Level 1 approved; no level 2 required| H[Request room restriction through M1]
     D -->|Rejected| F[Rejected]
     E -->|Rejected| F
-    D -->|Timeout| G[Expired]
+    D -->|Timeout| G[Expired - cancelled due to timeout]
     E -->|Timeout| G
     E -->|Approved by level 2| H[Request room restriction through M1]
     H -->|M1 confirms restriction| I[Approved]
@@ -59,13 +62,14 @@ flowchart TD
 
 ### Proposed workflow questions
 
+- Confirm with Herman and the team whether the second approval stage is required for every classroom application or only when the room's policy requires it. Confirm that D exposes the room approval policy and approver permissions.
 - Confirm approval roles, ordering, substitutes and self-approval restrictions with D owner.
 - Confirm stage-specific timeout durations and exact expiry boundaries.
 - Confirm when edits and withdrawals are permitted and whether edits restart approval.
 - Confirm whether pending applications reserve availability and how existing student bookings are handled with M1.
 - Define retry and recovery behavior for failed or uncertain M1 restriction and release requests. Final approval must not be reported before M1 confirms the restriction.
 - Confirm that withdrawing an approved application releases only its own M1 restriction, without affecting unrelated reservations or repair restrictions.
-
+- Confirm the M2–M3 integration contract with Ayman: how M3 can query affected classroom applications, request cancellation when a repair conflicts with an approved booking, and coordinate the safe release of M2-owned M1 restrictions. API endpoints, authorization, notifications and failure handling remain pending team agreement.
 
 ## Proposed roles and permissions (pending team review)
 
@@ -109,7 +113,7 @@ This section identifies the information required by M2. It is a conceptual data 
 | Room application | Application ID, applicant ID, room ID, start time, end time, purpose, current status, creation/update timestamps | Identify and track each classroom reservation request |
 | Approval stage | Application ID, stage number, assigned approver role or ID, status, deadline | Track the ordered approval process |
 | Approval decision | Application ID, stage, approver ID, decision, timestamp, optional reason | Record approval and rejection decisions |
-| Availability restriction reference | Application ID, M1 restriction ID, room ID, time interval, synchronization status | Associate an approved application with its M1 seat restriction |
+| Availability restriction reference | Application ID, M1 restriction source (proposed: M2_APPROVAL), record_id, room ID, time interval, synchronization status | Associate an approved application with its M1 seat restriction |
 | Workflow event | Application ID, actor ID, action, timestamp, previous/new status | Support traceability and audit integration |
 
 These fields are proposed. Exact identifiers, database relationships, timestamps and ownership must be reviewed with Herman and the relevant module owners.
@@ -139,7 +143,6 @@ These fields are proposed. Exact identifiers, database relationships, timestamps
 - Which service owns notification delivery and audit retention?
 - How will concurrent approvals, withdrawals and repair interventions avoid inconsistent states?
 
-
 ## Proposed acceptance scenarios (EIE-52)
 
 These scenarios define expected observable behavior for M2-R01–M2-R06. They are documentation examples, not executed tests. Unresolved policies are identified as proposals pending team agreement.
@@ -156,15 +159,16 @@ These scenarios define expected observable behavior for M2-R01–M2-R06. They ar
 
 #### S2 — Both approval stages complete successfully (M2-R02, M2-R04)
 
-**Given** a valid application has passed level 1 approval  
+**Given** a valid application has passed level 1 approval
+**And** the selected room's approval policy requires a second approval stage
 **And** the authorized level 2 approver is reviewing the application  
-**And** M1 confirms that the room-wide restriction can be created  
+**And** M1's conflict check reports no blocking conflicts for the requested room and time period 
 **When** the level 2 approver approves the application  
 **Then** M2 requests the room restriction through M1's public interface  
 **And** the application becomes approved only after M1 confirms the restriction  
 **And** the room's seats cannot be individually booked for the approved period.
 
-The two-stage approval structure is a proposal pending confirmation.
+The second approval stage is conditional on the room's policy in this proposal. The exact approval rules remain pending team confirmation.
 
 #### S3 — Applicant checks and withdraws a pending application (M2-R05)
 
@@ -175,6 +179,18 @@ The two-stage approval structure is a proposal pending confirmation.
 **And** changes the application to withdrawn  
 **And** records the withdrawal for auditing  
 **And** does not remove restrictions belonging to other applications.
+
+#### S4 – Room approval with a single required stage (M2-R02, M2-R04)
+
+**Given** a valid classroom application is awaiting approval
+**And** the selected room's approval policy requires only the room administrator's approval
+**And** the room administrator is authorized to review the application
+**When** the room administrator approves the application
+**Then** M2 requests the room-wide restriction through M1's public interface
+**And** the application becomes approved only after M1 confirms the restriction
+**And** the room's seats cannot be individually booked for the approved period.
+
+This scenario reflects a proposed conditional approval policy and remains subject to team confirmation.
 
 ### Rejected or exceptional scenarios
 
@@ -210,7 +226,7 @@ The timeout duration and exact deadline boundary require team agreement.
 
 ### Verification status
 
-- All six scenarios are proposed acceptance criteria, not executed tests.
+- All seven scenarios are proposed acceptance criteria, not executed tests.
 - Integration behavior requires agreed D, M1 and M3 public contracts.
 - Approval stage definitions, timeout duration, withdrawal rules and existing-seat conflict policy remain pending team review.
 - Automated tests and evidence will be added during implementation.
