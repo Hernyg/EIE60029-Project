@@ -1,5 +1,10 @@
 # EIE-48 / EIE-31: M3 response to the 20 November integration review
 
+**Evidence timing:** the test/implementation sections below record the local, pre-PR
+verification snapshot. Subsequent delivery is recorded separately at the end. Statements
+about uncommitted changes or unrun remote CI describe that snapshot, not today's PR state.
+Current PR/check results must be read from [PR #16](https://github.com/Hernyg/EIE60029-Project/pull/16).
+
 Owner: Ayman. Baseline: upstream/main `8cfb77c`, including merged repair PR #11 and
 temporary-password PR #12. Branch: `feature/EIE-48-m3-classroom-coordination`.
 
@@ -27,6 +32,8 @@ blocks, retries, release failure and password gates. Verify real M1 source prese
 and browser regression in a separate Compose project/database/ports. Deliberately remove
 a critical guard, confirm test failure and restore it. Preserve the user's demo data.
 New changes remain uncommitted until human acceptance.
+
+(At the original pre-PR verification snapshot; see the later delivery record.)
 
 ## Verification results
 
@@ -77,8 +84,8 @@ operation/status, versioning, recovery, authorization and notification rules are
 `Project/contracts/m2-m3-repair-coordination-proposal.md`. Current M3 protects the boundary
 without calling unagreed endpoints. Natalia/Javid/Herman's confirmation remains required.
 
-No issue has been falsely marked complete and no team message has been sent during this
-implementation. No commit, push, PR or merge has been performed for this new increment.
+At the pre-PR verification snapshot, no issue had been marked complete and no team message,
+commit, push, PR or merge had been performed for this increment. See subsequent delivery below.
 
 ## Human acceptance — 20 November 2026
 
@@ -86,3 +93,45 @@ After reviewing the scope, test results and outstanding dependencies, Ayman expl
 accepted this increment and requested pushing it and updating teammates in Linear.
 Commit/push and PR creation are authorized; merge remains subject to affected-owner review
 and passing remote checks. The integration proposal does not record team agreement.
+
+## Subsequent delivery and review
+
+On 20 November, accepted changes were pushed as `a122e6a` and submitted in PR #16 against
+main. A project update and EIE-48 reply were posted in Linear. The 102-test result above
+is local evidence; it is not a claim that remote CI passed. Natalia reviewed all 18 files
+and left 11 comments, including the three non-blocking documentation/UI improvements
+addressed in this follow-up. Her review state was Comment, not formal approval.
+
+## 24 November follow-up scope
+
+Reuse the existing PR #16 branch. Clarify historical evidence wording, add bash/zsh
+verification instructions, and make the interim classroom warning accurately describe
+administrator coordination without implying an automated M2 cancellation UI exists.
+Review Javid's isolated commit `8211747` with its real PostgreSQL suite before recording
+consumer feedback. Update the proposal with his confirmed M1 rules, keeping unmerged
+branch behavior distinct from main and final M2/D agreement distinct from a proposal.
+No new runtime business policy or endpoint is introduced by this follow-up.
+
+Review verification: checked out Javid's exact `8211747` in a separate detached worktree
+and ran its complete M1 suite against disposable PostgreSQL databases on the isolated
+verification server: **70 passed**. Ruff and format checks also passed. The test verifies
+M2 repair cancellation while M3 protection remains active, permanent release of the old
+attempt ID, and successful approval under a new attempt ID. No blocking consumer concern
+was identified in this scoped change. No branch was merged and no foreign module was edited.
+
+Both new bash/zsh example blocks passed Git Bash `bash -n`; native macOS/Linux execution
+was not performed. Relative document links resolve and the diff whitespace check passes.
+The UI change alters explanatory text only; no meaningless implementation-mirroring test
+was added and no new 102-test execution is claimed for these documentation/copy changes.
+
+On 24 November the GitHub API reported PR #16 open/unmerged, no check runs, and an aggregate
+pending status with no individual statuses. This is not a remote CI success. No PR was yet
+listed for Javid's release-reason branch. The new follow-up edits remain uncommitted for
+Ayman's acceptance; the already-pushed 20 November increment is separate.
+
+## Follow-up acceptance — 24 November 2026
+
+Ayman accepted the prepared review follow-up and explicitly requested committing/pushing
+it and posting a Linear update. The preceding uncommitted wording describes the state
+before that acceptance. This delivery updates the existing PR #16; it does not merge it
+or imply that the remaining M2/D contracts have been agreed.

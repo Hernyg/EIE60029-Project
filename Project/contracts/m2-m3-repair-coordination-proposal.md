@@ -53,9 +53,11 @@ external release work. Same operation plus same payload returns its existing res
 same operation plus changed payload returns 409. Changed conflicts require a refreshed
 warning and human confirmation, never implicit expansion to additional applications.
 
-Javid must also review a dedicated M1 release reason such as `M2_REPAIR_CANCELLED`.
-The current M1 allowlist contains only `M2_REJECTED`, `M2_TIMEOUT`, and `M2_WITHDRAWN`;
-do not mislabel a repair-driven cancellation as a teacher withdrawal or bypass validation.
+On 24 November Javid confirmed `M2_REPAIR_CANCELLED` and implemented it in commit
+`8211747` on `feature/EIE-48-m2-repair-release-reason`. The fetched main still contains
+only `M2_REJECTED`, `M2_TIMEOUT`, and `M2_WITHDRAWN`: the new reason is branch work until
+reviewed and merged. Do not call it on a deployment that lacks support, mislabel a
+repair-driven cancellation as a teacher withdrawal, or bypass M1 validation.
 
 M2 verifies the active M3 protection through M1's public room-conflict preview before
 releasing its source. It cannot read M3's private restriction status using an M2 source
@@ -78,6 +80,12 @@ Use an immutable restriction ID per approval attempt, associated with the applic
 and version. M1 keeps a release tombstone; reusing the same ID for a later resubmission
 would be rejected as `ALREADY_RELEASED`. M2 alone determines allowed edit/withdraw/resubmit
 transitions; this proposal does not finalize Natalia's still-open application policies.
+
+Javid explicitly confirmed the attempt-ID rule on 24 November. He also confirmed that
+M1 rechecks conflicts under the room lock for `on_booking_conflict: reject`, that an
+identical PUT or status GET recovers a lost response, that room IDs already match D's
+catalogue, and that existing shared-token service authentication remains interim until
+SH-03 is agreed. These M1 confirmations do not finalize M2 endpoint/authentication policy.
 
 M1's room lock serializes final approval restriction creation against repair creation.
 An M2 attempt after a repair restriction exists is refused with `ROOM_UNDER_REPAIR`.
