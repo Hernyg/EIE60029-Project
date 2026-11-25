@@ -6,6 +6,7 @@ Start the local stack from `Project/` with `docker compose up --build -d --wait`
 
 ```powershell
 uv run --locked pytest -q ../tests/test_d_m3.py ../tests/test_repairs_ui.py ../tests/test_m3_m1.py ../tests/test_m3_classroom_coordination.py
+uv run --locked pytest -q ../tests/test_d_m1.py ../tests/test_d_m3.py ../tests/test_m3_m1.py
 ```
 
 The checks use the ports and synthetic credentials from `Project/.env`. They create a synthetic ticket and verify dispatcher and technician access over HTTP and database isolation for the runtime roles. `test_m3_m1.py` books a seat in M1, starts a repair in M3 (M3 calls M1 over the network, cancelling the booking and blocking the room), then accepts the repair and checks that M1 reopens the room.
@@ -60,3 +61,4 @@ The classroom test creates an `M2_APPROVAL` source through M1's authenticated pu
 verifies M3's browser warning and source-ownership denial, and resolves that source using
 its own credential before retrying repair start. It proves real M1/M3 behavior, not M2's
 still-unimplemented application/cancellation workflow. It registers cleanup for its sources.
+`test_d_m1.py` logs in through the HTML cookie flow and books, retries (same `Idempotency-Key`) and cancels a seat via D's `/api/v1/reservations` relay, checking that M1 is reached only through D.

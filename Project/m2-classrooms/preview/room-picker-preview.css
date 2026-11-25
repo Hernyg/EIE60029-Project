@@ -1,0 +1,30 @@
+.picker-panel {
+  max-width: 600px;
+}
+
+.picker-panel select {
+  margin: 8px 0 0;
+}
+
+.picker-panel [role="status"]:not(:empty),
+.picker-panel output:not(:empty) {
+  display: block;
+  margin-top: 12px;
+  color: #637166;
+  font-size: 14px;
+}
+
+.picker-panel button {
+  margin-top: 12px;
+}
+
+.topbar nav a {
+  color: #214c39;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 600px) {
+  .picker-panel {
+    padding: 20px;
+  }
+}

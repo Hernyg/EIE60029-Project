@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Campus · Seat bookings</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/bookings.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">Campus<span>Resource platform</span></a>
+    <div id="account"><a href="/">Rooms</a><a href="/repairs">Repairs</a><span id="identity"></span><button id="logout" class="secondary">Log out</button></div>
+  </header>
+  <main>
+    <div id="error" role="alert" hidden></div>
+    <div id="notice" role="status" hidden></div>
+    <section aria-labelledby="search-title">
+      <p class="eyebrow">Reserve a seat</p>
+      <h1 id="search-title">Book a study seat</h1>
+      <p class="description">Choose a room and time, then pick a free seat. Bookings start on the quarter hour, last 1–4 whole hours and can be made up to 72 hours ahead. You can hold up to 2 active bookings. All times are Shanghai time.</p>
+      <form id="search-form" class="search-card">
+        <div class="field wide">
+          <label for="room">Room</label>
+          <select id="room" required disabled></select>
+        </div>
+        <div class="field">
+          <label for="day">Date</label>
+          <select id="day" required disabled></select>
+        </div>
+        <div class="field">
+          <label for="start">Start</label>
+          <select id="start" required disabled></select>
+        </div>
+        <div class="field">
+          <label for="duration">Duration</label>
+          <select id="duration" required disabled>
+            <option value="1">1 hour</option>
+            <option value="2">2 hours</option>
+            <option value="3">3 hours</option>
+            <option value="4">4 hours</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="outlet">Power outlet</label>
+          <select id="outlet" disabled>
+            <option value="">Any seat</option>
+            <option value="fixed">Fixed outlet</option>
+            <option value="power_track">Power track</option>
+            <option value="none">No outlet</option>
+          </select>
+        </div>
+        <button id="search" type="submit" disabled>Find seats</button>
+      </form>
+      <div id="results" hidden>
+        <div class="list-heading"><span id="summary" aria-live="polite"></span></div>
+        <div class="table-wrap">
+          <table>
+            <caption class="sr-only">Seats for the selected time</caption>
+            <thead><tr><th>Seat</th><th>Power outlet</th><th>Availability</th><th><span class="sr-only">Action</span></th></tr></thead>
+            <tbody id="seats"></tbody>
+          </table>
+        </div>
+        <p id="no-seats" hidden>No seats match this search.</p>
+      </div>
+    </section>
+    <section class="section-gap" aria-labelledby="mine-title">
+      <p class="eyebrow">Your reservations</p>
+      <h2 id="mine-title">My bookings</h2>
+      <div class="list-heading">
+        <span id="count" aria-live="polite"></span>
+        <div class="controls">
+          <label for="status-filter" class="inline">Show</label>
+          <select id="status-filter">
+            <option value="">All bookings</option>
+            <option value="upcoming">Upcoming</option>
+            <option value="checked_in">Checked in</option>
+            <option value="completed">Completed</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+          <button id="refresh" class="secondary">Refresh</button>
+        </div>
+      </div>
+      <p id="loading" role="status" hidden>Loading bookings…</p>
+      <div class="table-wrap">
+        <table>
+          <caption class="sr-only">Your seat bookings</caption>
+          <thead><tr><th>Booking</th><th>Seat</th><th>When</th><th>Status</th><th><span class="sr-only">Action</span></th></tr></thead>
+          <tbody id="bookings"></tbody>
+        </table>
+      </div>
+      <p id="empty" hidden>You have no bookings yet.</p>
+      <nav class="pagination" aria-label="Booking pages">
+        <button id="previous" class="secondary" disabled>Previous</button>
+        <span id="page-number"></span>
+        <button id="next" class="secondary" disabled>Next</button>
+      </nav>
+    </section>
+  </main>
+  <footer>Campus Resource Service Platform</footer>
+</body>
+</html>

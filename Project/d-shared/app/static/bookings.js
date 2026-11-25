@@ -1,0 +1,388 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const ZONE = "Asia/Shanghai";
+const OFFSET = "+08:00"; // Shanghai has no daylight saving time
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const limit = 10;
+let csrfToken = "";
+let offset = 0;
+let me = null;
+let rooms = new Map();
+let pending = null; // { body, key } kept only while a booking request has no answer yet
+
+const OUTLETS = { fixed: "Fixed outlet", power_track: "Power track", none: "No outlet" };
+const STATUSES = { upcoming: "Upcoming", checked_in: "Checked in", completed: "Completed", cancelled: "Cancelled" };
+const REASONS = {
+  M1_BOOKING: "Booked",
+  M2_APPROVAL: "Room reserved for an approved booking",
+  M3_REPAIR: "Room closed for repair",
+  ROOM_CLOSED: "Room closed at this time",
+  SEAT_INACTIVE: "Out of service",
+  DEPARTMENT_NOT_ALLOWED: "Reserved for another department",
+  DEPARTMENT_UNKNOWN: "Your department is not recorded",
+};
+const MESSAGES = {
+  INVALID_DURATION: "Bookings last 1 to 4 whole hours.",
+  INVALID_START_TIME: "Bookings start at :00, :15, :30 or :45.",
+  OUTSIDE_BOOKING_WINDOW: "You can book from now up to 72 hours ahead.",
+  OUTSIDE_OPENING_HOURS: "The room is closed for part of that time.",
+  DEPARTMENT_NOT_ALLOWED: "This room is reserved for another department.",
+  DEPARTMENT_UNKNOWN: "Your department is not recorded, so department rooms cannot be booked.",
+  BOOKING_OVERLAP: "You already have a booking during that time.",
+  ACTIVE_BOOKING_LIMIT: "You already hold 2 active bookings. Cancel one before booking another.",
+  SEAT_UNAVAILABLE: "That seat is no longer available. Search again to see free seats.",
+  SEAT_RESTRICTED: "The room is unavailable for that time.",
+  CANCEL_WINDOW_CLOSED: "This booking can no longer be cancelled.",
+  RESERVATIONS_UNAVAILABLE: "The booking service is temporarily unavailable. Please try again shortly.",
+};
+
+function showError(message) {
+  $("error").textContent = message;
+  $("error").hidden = !message;
+  if (message) $("notice").hidden = true;
+}
+
+function showNotice(message) {
+  $("notice").textContent = message;
+  $("notice").hidden = !message;
+  if (message) $("error").hidden = true;
+}
+
+async function api(path, options = {}) {
+  const headers = { ...options.headers };
+  if (options.body) headers["Content-Type"] = "application/json";
+  if (options.method === "POST") headers["X-CSRF-Token"] = csrfToken;
+  const response = await fetch(path, { ...options, headers, credentials: "same-origin", cache: "no-store" });
+  if (response.status === 401) {
+    window.location.assign("/");
+    throw Object.assign(new Error("Your session ended. Log in again."), { status: 401 });
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    const code = data.error?.code;
+    const error = new Error(MESSAGES[code] || data.error?.message || "Unable to complete the request. Please try again.");
+    error.status = response.status;
+    error.code = code;
+    throw error;
+  }
+  return response.status === 204 ? null : response.json();
+}
+
+// ---- time helpers (all display in Shanghai time) ---------------------------------------
+function parts(date) {
+  const values = {};
+  for (const p of new Intl.DateTimeFormat("en-GB", {
+    timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(date)) values[p.type] = p.value;
+  return { day: `${values.year}-${values.month}-${values.day}`, minute: Number(values.hour) * 60 + Number(values.minute) };
+}
+
+function dayLabel(day) {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: ZONE, weekday: "short", day: "numeric", month: "short" })
+    .format(new Date(`${day}T12:00:00${OFFSET}`));
+}
+
+function weekday(day) {
+  return WEEKDAYS[new Date(`${day}T12:00:00${OFFSET}`).getUTCDay()];
+}
+
+function clock(value) {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .format(new Date(value));
+}
+
+function period(starts, ends) {
+  return `${dayLabel(parts(new Date(starts)).day)}, ${clock(starts)}–${clock(ends)}`;
+}
+
+function hhmm(minute) {
+  return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+}
+
+function at(day, minute) {
+  return `${day}T${hhmm(minute)}:00${OFFSET}`;
+}
+
+function minutes(text) {
+  const [h, m] = text.split(":").map(Number);
+  return h * 60 + m;
+}
+
+// ---- search form -------------------------------------------------------------------------
+function option(select, value, label) {
+  const item = document.createElement("option");
+  item.value = value;
+  item.textContent = label;
+  select.append(item);
+  return item;
+}
+
+function fillDays() {
+  const today = parts(new Date()).day;
+  $("day").replaceChildren();
+  for (let i = 0; i < 4; i += 1) {
+    const day = parts(new Date(Date.now() + i * 86400000)).day;
+    option($("day"), day, `${i === 0 && day === today ? "Today, " : ""}${dayLabel(day)}`);
+  }
+}
+
+function fillStarts() {
+  const previous = $("start").value;
+  const room = rooms.get($("room").value);
+  const day = $("day").value;
+  const now = parts(new Date());
+  $("start").replaceChildren();
+  // Quarter-hour starts that leave room for at least one hour before closing.
+  const starts = [];
+  for (const interval of room?.opening_hours[weekday(day)] || []) {
+    for (let m = 0; m < 24 * 60; m += 15) {
+      const fits = m >= minutes(interval.opens) && m + 60 <= minutes(interval.closes);
+      const future = day !== now.day || m > now.minute;
+      if (fits && future && !starts.includes(m)) starts.push(m);
+    }
+  }
+  starts.sort((a, b) => a - b);
+  for (const m of starts) option($("start"), String(m), hhmm(m));
+  if (starts.length === 0) option($("start"), "", "Closed").disabled = true;
+  if (previous !== "" && starts.includes(Number(previous))) $("start").value = previous;
+  $("start").disabled = starts.length === 0;
+  $("search").disabled = starts.length === 0;
+}
+
+function selection() {
+  const day = $("day").value;
+  const start = Number($("start").value);
+  const ends = new Date(new Date(at(day, start)).getTime() + Number($("duration").value) * 3600000);
+  return { room: $("room").value, starts_at: at(day, start), ends_at: ends.toISOString().replace(".000Z", "Z") };
+}
+
+function seatLabel(seat) {
+  return `Seat ${seat.number}`;
+}
+
+async function search() {
+  const chosen = selection();
+  const params = new URLSearchParams({ room_id: chosen.room, starts_at: chosen.starts_at, ends_at: chosen.ends_at });
+  if ($("outlet").value) params.set("outlet_type", $("outlet").value);
+  $("search").disabled = true;
+  showError("");
+  try {
+    const data = await api(`/api/v1/reservations/availability?${params}`);
+    $("seats").replaceChildren();
+    for (const seat of data.seats) {
+      const row = document.createElement("tr");
+      const name = cell(row, seatLabel(seat));
+      const id = document.createElement("small");
+      id.textContent = seat.id;
+      name.append(id);
+      cell(row, OUTLETS[seat.outlet_type] || seat.outlet_type);
+      const state = cell(row, "");
+      const reasons = [...new Set(seat.reasons.map((r) => REASONS[r.source] || r.source))];
+      state.append(badge(seat.reservable ? "Available" : reasons.join(" · "), seat.reservable ? "ok" : "off"));
+      const action = cell(row, "");
+      if (seat.reservable) {
+        const button = document.createElement("button");
+        button.textContent = "Book";
+        button.setAttribute("aria-label", `Book ${seatLabel(seat)}`);
+        button.addEventListener("click", () => book(seat, data, button));
+        action.append(button);
+      }
+      $("seats").append(row);
+    }
+    const free = data.seats.filter((s) => s.reservable).length;
+    const room = rooms.get(chosen.room);
+    $("summary").textContent = `${free} of ${data.seats.length} seats free · ${room.name} · ${period(data.starts_at, data.ends_at)}`;
+    $("no-seats").hidden = data.seats.length !== 0;
+    $("results").hidden = false;
+  } catch (error) {
+    $("results").hidden = true;
+    showError(error.message);
+  } finally {
+    $("search").disabled = $("start").disabled;
+  }
+}
+
+function newKey() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function book(seat, slot, button) {
+  const body = JSON.stringify({ seat_id: seat.id, starts_at: slot.starts_at, ends_at: slot.ends_at });
+  // A retry after a lost response reuses the key, so M1 returns the original booking.
+  if (!pending || pending.body !== body) pending = { body, key: newKey() };
+  button.disabled = true;
+  showError("");
+  try {
+    const booking = await api("/api/v1/reservations/bookings", {
+      method: "POST", body, headers: { "Idempotency-Key": pending.key },
+    });
+    pending = null;
+    offset = 0;
+    showNotice(`Booked ${seatLabel(seat)} in ${roomName(booking.room_id)}, ${period(booking.starts_at, booking.ends_at)}. Booking ${booking.id}.`);
+    await Promise.all([search(), loadBookings()]);
+  } catch (error) {
+    if (error.status) pending = null;
+    button.disabled = false;
+    showError(error.message);
+  }
+}
+
+// ---- my bookings -------------------------------------------------------------------------
+function cell(row, value) {
+  const td = document.createElement("td");
+  td.textContent = value;
+  row.append(td);
+  return td;
+}
+
+function badge(text, tone) {
+  const span = document.createElement("span");
+  span.className = `badge ${tone}`;
+  span.textContent = text;
+  return span;
+}
+
+function roomName(id) {
+  return rooms.get(id)?.name || id;
+}
+
+function cancelNote(booking) {
+  if (booking.cancel_reason === "user") return "Cancelled by you";
+  if (booking.cancelled_by_source_module === "M3_REPAIR") return "Cancelled: room closed for repair";
+  if (booking.cancelled_by_source_module === "M2_APPROVAL") return "Cancelled: room reserved for an approved booking";
+  return "";
+}
+
+const TONES = { upcoming: "ok", checked_in: "ok", completed: "muted", cancelled: "off" };
+const CANCEL_GRACE_MS = 15 * 60000; // M1_CANCEL_GRACE_MINUTES; M1 still enforces it
+
+// M1 does not yet move finished bookings to "completed" (check-in/checkout is later work),
+// so an "upcoming" booking whose time has passed is shown by its time instead.
+function displayStatus(booking) {
+  const now = Date.now();
+  if (booking.status === "upcoming" && new Date(booking.ends_at).getTime() <= now) return ["Ended", "muted"];
+  if (booking.status === "upcoming" && new Date(booking.starts_at).getTime() <= now) return ["In progress", "ok"];
+  return [STATUSES[booking.status] || booking.status, TONES[booking.status] || "muted"];
+}
+
+function cancellable(booking) {
+  return booking.status === "upcoming" && Date.now() < new Date(booking.starts_at).getTime() + CANCEL_GRACE_MS;
+}
+
+async function loadBookings() {
+  $("loading").hidden = false;
+  $("refresh").disabled = true;
+  $("previous").disabled = true;
+  $("next").disabled = true;
+  const params = new URLSearchParams({ limit, offset });
+  if ($("status-filter").value) params.set("status", $("status-filter").value);
+  try {
+    const data = await api(`/api/v1/reservations/bookings?${params}`);
+    $("bookings").replaceChildren();
+    for (const booking of data.items) {
+      const row = document.createElement("tr");
+      cell(row, booking.id);
+      const seat = cell(row, booking.seat_id);
+      const room = document.createElement("small");
+      room.textContent = roomName(booking.room_id);
+      seat.append(room);
+      cell(row, period(booking.starts_at, booking.ends_at));
+      const status = cell(row, "");
+      const [label, tone] = displayStatus(booking);
+      status.append(badge(label, tone));
+      const note = cancelNote(booking);
+      if (note) {
+        const small = document.createElement("small");
+        small.textContent = note;
+        status.append(small);
+      }
+      const action = cell(row, "");
+      if (cancellable(booking)) action.append(cancelButton(booking));
+      $("bookings").append(row);
+    }
+    $("empty").hidden = data.items.length !== 0;
+    $("count").textContent = `${data.total} booking${data.total === 1 ? "" : "s"}`;
+    $("page-number").textContent = `Page ${Math.floor(offset / limit) + 1}`;
+    $("previous").disabled = offset === 0;
+    $("next").disabled = offset + data.items.length >= data.total;
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    $("loading").hidden = true;
+    $("refresh").disabled = false;
+  }
+}
+
+function cancelButton(booking) {
+  const button = document.createElement("button");
+  button.className = "secondary";
+  button.textContent = "Cancel";
+  button.setAttribute("aria-label", `Cancel booking ${booking.id}`);
+  let armed = false;
+  button.addEventListener("click", async () => {
+    if (!armed) {
+      armed = true;
+      button.textContent = "Confirm cancel";
+      button.classList.add("danger");
+      return;
+    }
+    button.disabled = true;
+    showError("");
+    try {
+      await api(`/api/v1/reservations/bookings/${encodeURIComponent(booking.id)}/cancel`, { method: "POST", body: "{}" });
+      showNotice(`Cancelled booking ${booking.id}.`);
+      await loadBookings();
+      if (!$("results").hidden) await search();
+    } catch (error) {
+      button.disabled = false;
+      showError(error.message);
+    }
+  });
+  return button;
+}
+
+// ---- start-up ----------------------------------------------------------------------------
+async function loadRooms() {
+  const data = await api("/api/v1/rooms?limit=100");
+  rooms = new Map(data.items.filter((r) => r.booking_modes.includes("seat")).map((r) => [r.id, r]));
+  $("room").replaceChildren();
+  for (const room of rooms.values()) {
+    const own = room.ownership !== "department" || room.department_id === me.department_id;
+    option($("room"), room.id, `${room.name} · ${room.building}${own ? "" : " (other department)"}`);
+  }
+}
+
+$("search-form").addEventListener("submit", (event) => { event.preventDefault(); search(); });
+for (const id of ["room", "day"]) $(id).addEventListener("change", () => { fillStarts(); $("results").hidden = true; });
+for (const id of ["start", "duration", "outlet"]) $(id).addEventListener("change", () => { $("results").hidden = true; });
+$("status-filter").addEventListener("change", () => { offset = 0; loadBookings(); });
+$("refresh").addEventListener("click", loadBookings);
+$("previous").addEventListener("click", () => { offset = Math.max(0, offset - limit); loadBookings(); });
+$("next").addEventListener("click", () => { offset += limit; loadBookings(); });
+$("logout").addEventListener("click", async () => {
+  $("logout").disabled = true;
+  try { await api("/api/v1/auth/logout", { method: "POST" }); } catch (error) { if (error.status !== 401) showError(error.message); }
+  window.location.assign("/");
+});
+
+async function start() {
+  try {
+    csrfToken = (await api("/api/v1/auth/csrf")).csrf_token;
+    me = await api("/api/v1/auth/me");
+    $("identity").textContent = me.identifier;
+    if (!me.roles.includes("student") && !me.roles.includes("teacher")) {
+      for (const section of document.querySelectorAll("main section")) section.hidden = true;
+      showNotice("Seat booking is available to students and teachers.");
+      return;
+    }
+    await loadRooms();
+    fillDays();
+    fillStarts();
+    for (const id of ["room", "day", "duration", "outlet"]) $(id).disabled = false;
+    await loadBookings();
+  } catch (error) {
+    if (error.status !== 401) showError(error.message);
+  }
+}
+start();

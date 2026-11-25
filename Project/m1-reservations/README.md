@@ -4,6 +4,8 @@ Owner: Javid. Task: [EIE-66](https://linear.app/eie60029-group-7/issue/EIE-66) (
 
 Seat search and booking for students and teachers, plus the room restriction interface that M2 (classroom approvals) and M3 (repairs) call to block and release rooms. API details: [contracts/m1-api.md](../contracts/m1-api.md).
 
+**Browser page.** Students and teachers book at `http://127.0.0.1:8000/bookings` after the shared login. Like the repairs page, it is served by D, and D relays its `/api/v1/reservations/...` calls to M1 with the user's session as a bearer credential. M1 exposes no cookies or HTML itself ([contracts/d-api.md](../contracts/d-api.md)).
+
 ## Layout
 
 | Path | Purpose |
@@ -53,5 +55,5 @@ The suite creates a disposable database and the `m1_owner`/`m1_app` roles if mis
 | M1-R08 rebooking a previous seat | History list only |
 | M1-R09 operations views and statistics | Not implemented |
 | Seat catalogue in D; notification delivery; `D_ADMIN` deactivation | Need D (Herman) |
-| HTML screens / D browser bridge for M1 | Not implemented |
+| HTML screens | Seat search, booking, own history and cancel at D's `/bookings` page (EIE-66). No check-in, operations or statistics screens yet |
 | M2 integration | M2 has no implementation; endpoints and `M2_APPROVAL` rules are ready |
