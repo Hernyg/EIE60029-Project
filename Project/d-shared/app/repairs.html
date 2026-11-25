@@ -92,7 +92,13 @@
         <div id="conflict-warning" role="alert" hidden>
           <p>Starting this repair will cancel these bookings. Review the current list before confirming.</p>
           <ul id="conflict-bookings"></ul>
-          <label><input id="confirm-cancellations" type="checkbox" style="width: auto"> I confirm cancellation of the listed bookings.</label>
+          <label><input id="confirm-cancellations" type="checkbox"> I confirm cancellation of the listed bookings.</label>
+        </div>
+        <div id="classroom-warning" role="alert" hidden>
+          <h3>Classroom booking coordination required</h3>
+          <p id="classroom-guidance"></p>
+          <ul id="classroom-reservations"></ul>
+          <p>Contact the classroom booking administrator to coordinate the conflict. Automated classroom cancellation is not available yet. Retry only after the owning service has resolved the reservation.</p>
         </div>
         <button type="submit" id="start-submit">Start repair</button>
       </form>

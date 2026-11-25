@@ -63,6 +63,15 @@ The suite creates a disposable database and creates the `m3_owner`/`m3_app` role
 
 ## Browser, contracts and integration
 
+- Following the 20 November Linear review, M3 surfaces existing classroom restrictions and
+  pauses repair start until their owner resolves them. It checks before and after applying
+  its own protection, preserving protection during an approval race. The proposed M2
+  cancellation contract is in `Project/contracts/m2-m3-repair-coordination-proposal.md`;
+  no unapproved M2 endpoint is called. A password-change-required D session cannot use M3.
+- Lost start recovery preserves the original start time/occupant instruction. Withdrawing
+  an assigned ticket releases/fences only its own M3 restriction, including uncertain starts.
+  Failure to release prevents a falsely successful cancellation.
+
 - `/repairs` on D provides reporting/dispatch, assigned-technician start with explicit refreshed conflict confirmation, completion, requester acceptance/rejection, cancellation, rating, follow-up and ticket history. D forwards only allowed ticket routes using the session and CSRF guards. No browser bearer storage is used.
 - [M3 contract](../contracts/m3-api.md) and [generated OpenAPI](../contracts/m3-openapi.json) document request/response shapes, timing, authorization and remaining dependencies.
 - Real D→M3→M1 network and browser checks live in `Project/tests/`. The M3 GitHub Actions workflow runs real PostgreSQL business-rule/migration tests, contract checks and the live flows. Remote CI success requires a pushed commit; no remote pass is claimed for uncommitted work.
