@@ -93,6 +93,7 @@ async function showAccount() {
   $("login-panel").hidden = true;
   $("account").hidden = false;
   $("repairs-link").hidden = me.password_change_required;
+  $("bookings-link").hidden = me.password_change_required;
   $("rooms-panel").hidden = me.password_change_required;
   $("password-panel").hidden = !me.password_change_required;
   if (me.password_change_required) {
