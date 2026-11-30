@@ -115,7 +115,10 @@ def m1():
 @pytest.fixture
 def settings(database_urls):
     return Settings(
-        database_url=database_urls[1], d_base_url="http://d.test", m1_base_url="http://m1.test"
+        database_url=database_urls[1],
+        d_base_url="http://d.test",
+        m1_base_url="http://m1.test",
+        m1_service_token="synthetic-test-service-token",
     )
 
 

@@ -96,11 +96,20 @@ def test_s3_auto_accept_only_after_deadline(flow, repairs, m1, clock, owner):
     assert repairs.sweep()["auto_accepted"] == 0  # a second sweep changes nothing
 
 
-def test_s4_withdrawal_before_repair_never_touches_m1(flow, m1):
+def test_s4_withdrawal_before_repair_fences_its_own_m1_source(flow, m1):
     ticket_id = flow.assigned()
     cancelled = flow.call("student", "POST", f"/tickets/{ticket_id}/cancel", 200, json={}).json()
     assert cancelled["status"] == "cancelled" and cancelled["cancelled_by"] == "user-student"
-    assert m1.calls == []
+    assert [(call[0], call[1]) for call in m1.calls] == [
+        ("DELETE", f"/api/v1/restrictions/M3_REPAIR/{ticket_id}")
+    ]
+    assert ticket_id in m1.tombstones
+
+
+def test_withdrawal_before_assignment_never_touches_m1(flow, m1):
+    ticket = flow.report()
+    flow.call("student", "POST", f"/tickets/{ticket}/cancel", 200, json={})
+    assert not m1.calls
 
 
 def test_dispatcher_can_reassign_and_notifications_are_queued(flow, owner):

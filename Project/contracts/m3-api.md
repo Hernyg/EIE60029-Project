@@ -6,6 +6,8 @@ The generated [OpenAPI](m3-openapi.json) describes fields and response shapes.
 ## Identity and transport
 
 All `/api/v1` calls require a D-issued bearer session; M3 validates it over D's public API.
+Sessions flagged `password_change_required` receive 403 `PASSWORD_CHANGE_REQUIRED` for
+repair business operations, including reads. Use D's password-change flow and sign in again.
 Requesters see their own tickets; assigned technicians see their assigned tickets;
 dispatchers/administrators see all. Unrelated ticket reads return 404.
 Browser users use D's same-origin `/api/v1/repairs/tickets` bridge and HttpOnly cookie.
@@ -65,6 +67,35 @@ Ayman selected these defaults; all-team review is not claimed:
   a deadline. Clock-based tests exercise boundaries without waiting 48 hours.
 
 ## Outstanding integration contracts
+
+### Classroom conflicts and uncertain starts — 20 November 2026
+
+M1 conflict preview also returns active `M2_APPROVAL` source records. M3 checks them
+before writing a repair restriction. If present, start returns 409
+`CLASSROOM_COORDINATION_REQUIRED`, with `error.details.classroom_reservations` and
+`room_protected: false`; no individual booking is cancelled and no repair is started.
+
+M3 rechecks after M1 confirms its restriction. This catches an approval that won the race
+between preview and restriction creation. It retains its own protection, keeps the ticket
+assigned, records a coordination event, and returns the same error with
+`room_protected: true`. Retry after the owning classroom service resolves its restriction,
+or use an authorized repair cancellation. M3 never releases an M2-owned source.
+
+Uncertain start recovery preserves M1's original `starts_at` and occupant instruction;
+retrying cannot silently rewrite those effects. Cancellation of an assigned ticket now
+idempotently releases/fences its M3 source, because an uncertain start may already have
+created protection. Release failure leaves cancellation uncommitted and visible for retry.
+Unassigned/submitted ticket withdrawal still needs no availability write.
+
+Missing or malformed M1 preview data is unavailable, not evidence of no conflicts.
+The UI shows classroom reservation references/times and coordination guidance separately
+from individual-booking cancellation confirmation. There is no automatic classroom override.
+
+The [M2–M3 proposal](m2-m3-repair-coordination-proposal.md) addresses initiation, waiting,
+source preservation, concurrent approvals, recovery, authorization and notification ownership
+for consumer review. The interim guard reads M1's active sources, not M2's application data.
+
+### Remaining producer interfaces
 
 D notification delivery and shared audit ingestion are unavailable.
 Local audit and durable notification outbox are implemented; external delivery is not.

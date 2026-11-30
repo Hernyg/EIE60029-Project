@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Classroom booking | Campus</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="./room-picker-preview.css">
+  <script type="module" src="./room-picker-preview.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">Campus<span>Resource platform</span></a>
+    <nav aria-label="Campus"><a href="/">Room catalogue</a></nav>
+  </header>
+  <main>
+    <h1>Classroom booking</h1>
+    <p class="description">Try choosing a room for a classroom booking.</p>
+    <section class="panel picker-panel" aria-labelledby="picker-heading">
+      <h2 id="picker-heading">Choose a classroom</h2>
+      <form>
+        <div id="picker"></div>
+        <output id="selected" class="hint"></output>
+      </form>
+    </section>
+  </main>
+  <footer>Campus Resource Service Platform</footer>
+</body>
+</html>

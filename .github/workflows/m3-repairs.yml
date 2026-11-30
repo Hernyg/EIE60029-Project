@@ -37,7 +37,7 @@ jobs:
           uv run playwright install --with-deps chromium
           uv run ruff check ../tests
           uv run ruff format --check ../tests
-          uv run pytest -q ../tests/test_d_m3.py ../tests/test_repairs_ui.py ../tests/test_m3_m1.py
+          uv run pytest -q ../tests/test_d_m3.py ../tests/test_repairs_ui.py ../tests/test_m3_m1.py ../tests/test_m3_classroom_coordination.py
       - name: Stop isolated services
         if: always()
         working-directory: Project
