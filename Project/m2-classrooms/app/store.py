@@ -47,7 +47,7 @@ applications = Table(
     CheckConstraint("length(btrim(purpose)) > 0", name="nonblank_purpose"),
     CheckConstraint(
         "status IN ('pending_level_1', 'pending_level_2', "
-        "'approved', 'rejected', 'withdrawn', 'expired')",
+        "'approved', 'rejected', 'withdrawn', 'expired', 'repair_cancelled')",
         name="valid_status",
     ),
     CheckConstraint(
@@ -60,7 +60,8 @@ applications = Table(
     ),
     CheckConstraint("status <> 'approved' OR approval_attempt_id IS NOT NULL", name="approval"),
     CheckConstraint(
-        "pending_action IS NULL OR (pending_action IN ('expired', 'rejected', 'withdrawn') "
+        "pending_action IS NULL OR (pending_action IN "
+        "('expired', 'rejected', 'withdrawn', 'repair_cancelled') "
         "AND approval_attempt_id IS NOT NULL AND action_actor_id IS NOT NULL)",
         name="valid_pending_action",
     ),
@@ -163,3 +164,40 @@ class Repository:
 def fetch(connection, application_id, *, lock=False):
     query = select(applications).where(applications.c.application_id == application_id)
     return connection.execute(query.with_for_update() if lock else query).mappings().one_or_none()
+
+
+
+repair_cancellations = Table(
+    "repair_cancellations",
+    metadata,
+    Column("operation_id", String(64), primary_key=True),
+    Column("payload_hash", String(64), nullable=False),
+    Column("ticket_id", String(64), nullable=False),
+    Column("room_id", String(64), nullable=False),
+    Column("starts_at", timestamp, nullable=False),
+    Column("ends_at", timestamp),
+    Column("m3_restriction_id", String(64), nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("actor_id", String(64), nullable=False),
+    Column("status", String(16), nullable=False),
+    Column("created_at", timestamp, nullable=False),
+    Column("confirmed_at", timestamp),
+    CheckConstraint("status IN ('pending', 'confirmed')", name="valid_repair_status"),
+)
+
+repair_cancellation_items = Table(
+    "repair_cancellation_items",
+    metadata,
+    Column(
+        "operation_id", String(64),
+        ForeignKey("m2.repair_cancellations.operation_id"), primary_key=True,
+    ),
+    Column(
+        "application_id", String(32),
+        ForeignKey("m2.applications.application_id"), primary_key=True,
+    ),
+    Column("expected_version", BigInteger, nullable=False),
+    Column("approval_attempt_id", String(32), nullable=False),
+    Column("status", String(16), nullable=False),
+    CheckConstraint("status IN ('pending', 'confirmed')", name="valid_item_status"),
+)

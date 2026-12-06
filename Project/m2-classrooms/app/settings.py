@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     d_base_url: str = "http://127.0.0.1:8000"
     m1_base_url: str = "http://127.0.0.1:8001"
     m1_service_token: SecretStr = SecretStr("")
+    coordination_secret: SecretStr = SecretStr("")
+    m1_repair_cancel_supported: bool = False
     http_timeout_seconds: float = Field(default=3, gt=0)
     sweep_seconds: int = Field(default=60, ge=0)
     timeout_actor_id: str = Field(default="m2-timeout", min_length=1, max_length=64)

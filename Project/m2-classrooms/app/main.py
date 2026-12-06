@@ -16,6 +16,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.applications import ApplicationForbidden, ApplicationRequest
 from app.clients import DIdentity, M1Gateway, RoomPolicy, UnavailableRoomPolicy
 from app.errors import Problem
+from app.repair_coordination import (
+    CancellationRequest,
+    RepairCoordination,
+    UnavailableRepairAuthorizer,
+)
 from app.settings import Settings
 from app.store import applications
 from app.workflow import Workflow
@@ -108,7 +113,10 @@ def problem_response(status, code, message):
     )
 
 
-def create_app(settings=None, *, policy: RoomPolicy | None = None, transport=None, clock=None):
+def create_app(
+    settings=None, *, policy: RoomPolicy | None = None,
+    repair_authorizer=None, transport=None, clock=None,
+):
     settings = settings or Settings()
     clock = clock or (lambda: datetime.now(UTC))
     engine = create_engine(settings.database_url, pool_pre_ping=True)
@@ -134,10 +142,17 @@ def create_app(settings=None, *, policy: RoomPolicy | None = None, transport=Non
         settings.timeout_actor_id,
     )
 
+    repair = RepairCoordination(
+        workflow, repair_authorizer or UnavailableRepairAuthorizer(),
+        settings.coordination_secret.get_secret_value(),
+        settings.m1_repair_cancel_supported,
+    )
+
     async def sweep_periodically():
         while True:
             try:
                 await anyio.to_thread.run_sync(workflow.sweep)
+                await anyio.to_thread.run_sync(repair.sweep)
             except SQLAlchemyError:
                 logger.warning("M2 sweep could not access PostgreSQL.")
             await anyio.sleep(settings.sweep_seconds)
@@ -157,6 +172,7 @@ def create_app(settings=None, *, policy: RoomPolicy | None = None, transport=Non
     app = FastAPI(title="Campus Classroom Applications", lifespan=lifespan)
     app.state.engine = engine
     app.state.workflow = workflow
+    app.state.repair_coordination = repair
     bearer = HTTPBearer(auto_error=False)
 
     def current_user(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
@@ -242,5 +258,33 @@ def create_app(settings=None, *, policy: RoomPolicy | None = None, transport=Non
     @app.post("/api/v1/applications/{application_id}/withdraw", response_model=ApplicationView)
     def withdraw(application_id: str, user: User, body: Withdrawal | None = None):
         return workflow.withdraw(user[0], application_id, body.expected_version if body else None)
+
+    @app.get("/api/v1/repair-coordination/conflicts")
+    def repair_conflicts(
+        request: Request,
+        room_id: RoomId,
+        starts_at: AwareDatetime,
+        ends_at: AwareDatetime | None = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+    ):
+        if ends_at is not None and ends_at <= starts_at:
+            raise Problem(422, "INVALID_REQUEST", "Invalid protected interval.")
+        return repair.conflicts(request, room_id, starts_at, ends_at, limit, offset)
+
+    @app.post("/api/v1/repair-coordination/cancellations/{operation_id}")
+    def repair_cancel(
+        operation_id: Annotated[str, StringConstraints(min_length=1, max_length=64)],
+        body: CancellationRequest,
+        request: Request,
+    ):
+        return repair.create(request, operation_id, body)
+
+    @app.get("/api/v1/repair-coordination/cancellations/{operation_id}")
+    def repair_result(
+        operation_id: Annotated[str, StringConstraints(min_length=1, max_length=64)],
+        request: Request,
+    ):
+        return repair.get(request, operation_id)
 
     return app

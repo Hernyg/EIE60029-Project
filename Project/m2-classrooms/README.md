@@ -73,13 +73,43 @@ worker. `M2_TIMEOUT_ACTOR_ID` labels automatic actions in the local audit and M1
 
 - M2 checks for active repair protection through the public M1 preview and relies on M1's
   locked restriction creation to reject final approval if a repair won the race. M3 can see
-  active M2 restrictions in its existing conflict preview. The classroom cancellation and
-  confirmation proposal has no agreed service authorization or public workflow contract.
-  M2 does not accept repair-driven classroom cancellations through its applicant endpoints.
-  See the [M3 API](../contracts/m3-api.md) and [coordination proposal](../contracts/m2-m3-repair-coordination-proposal.md).
+  active M2 restrictions in its existing conflict preview. The three repair coordination
+  routes below implement the EIE-48 proposal behind a fail-closed authorization boundary.
+  The proposal is not a finalized wire or authentication contract. The default deployment
+  cannot use these routes until Herman supplies the service and delegated-user verifier
+  and M1's `M2_REPAIR_CANCELLED` support is present. See the [M3 API](../contracts/m3-api.md)
+  and [coordination proposal](../contracts/m2-m3-repair-coordination-proposal.md).
 - Decisions, attempts, and terminal transitions are audited locally. Shared D audit
   ingestion and notification delivery are pending producer contracts.
 - The backend is served directly by M2. A D browser proxy for M2 has no public contract.
+
+### Repair coordination boundary
+
+`create_app(repair_authorizer=...)` accepts a server-side verifier with
+`authorize(request, *, ticket_id, room_id) -> actor_id`. It must verify the M3
+service, delegated actor, ticket, room and scope against trusted data. The default
+verifier always returns 503. Configure `M2_COORDINATION_SECRET` with a private
+server-side value for the opaque conflict token. Only after deploying M1 support
+for `M2_REPAIR_CANCELLED`, set `M2_M1_REPAIR_CANCEL_SUPPORTED=true`; it defaults
+to false. Neither setting substitutes for the verifier. No browser or M3 service
+token should be supplied to M2 until Herman approves that interface.
+
+| Method and path | Proposed request and response |
+| --- | --- |
+| `GET /api/v1/repair-coordination/conflicts` | Query `room_id`, `starts_at`, optional `ends_at`, `limit`, `offset`. Returns affected application IDs, versions, states, approval attempt IDs, periods, total and `conflict_token`. |
+| `POST /api/v1/repair-coordination/cancellations/{operation_id}` | JSON `ticket_id`, `room_id`, `starts_at`, optional `ends_at`, `m3_restriction_id`, `applications` (ID, version, attempt ID), `conflict_token`, `reason`. Returns durable `pending` or `confirmed` and per-application results. |
+| `GET /api/v1/repair-coordination/cancellations/{operation_id}` | Returns the same durable result after a lost response or restart. |
+
+The POST requires an active matching M3 restriction in M1's preview, a fresh
+conflict token and the exact application/version/attempt set. M2 records the
+intent and audit event before releasing only its `M2_APPROVAL/{attempt-id}`
+restriction with reason `M2_REPAIR_CANCELLED`. An uncertain release remains
+pending; the background worker retries only while M3 protection remains
+visible. The normal expiry worker does not complete repair cancellations.
+The operation is idempotent for an identical payload and rejects changed
+payloads under the same ID. This local design needs Natalia/Ayman's final
+field and response review, Herman's authorization contract, and a decision
+on operation retention before an end-to-end M3 integration is claimed.
 
 [Verification commands](tests/README.md) cover schema migration, workflow and optional
 live D/M1 acceptance. Select a room in the existing preview to inspect the catalogue ID

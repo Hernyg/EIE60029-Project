@@ -22,6 +22,9 @@ uv run pytest -q
 
 The workflow tests use real PostgreSQL with HTTP test doubles for D and M1, including
 lost responses and retries, expiry, rejection, two-stage approval and authorization failures.
+The repair coordination checks also require revision 0003 and use an injected test-only
+authorization verifier. They verify durable pending recovery and source-specific release;
+they do not establish the unresolved D/M3 service authentication contract.
 
 The optional live contract check sends real HTTP requests to seeded D and M1 instances.
 Use isolated instances containing only synthetic data. The test creates a real seat booking,

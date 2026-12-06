@@ -13,6 +13,7 @@ RELEASE_REASONS = {
     "rejected": "M2_REJECTED",
     "withdrawn": "M2_WITHDRAWN",
     "expired": "M2_TIMEOUT",
+    "repair_cancelled": "M2_REPAIR_CANCELLED",
 }
 
 
@@ -262,7 +263,11 @@ class Workflow:
                 actor_id=repository.actor_id, reason=RELEASE_REASONS[target]
             )
             repository.save(
-                replace(to_application(row), status=target, rejection_reason=row["action_reason"])
+                replace(
+                    to_application(row),
+                    status=target,
+                    rejection_reason=row["action_reason"] if target == "rejected" else None,
+                )
             )
             return repository.row
 
@@ -280,6 +285,9 @@ class Workflow:
                 ).is_approver_authorized(actor.id, row["room_id"], stage):
                     raise ApplicationForbidden("User is not authorized to decide at this stage.")
             target = row["pending_action"]
+            if target == "repair_cancelled":
+                # Only repair coordination may complete this intent after checking M3 protection.
+                return
             if target is None:
                 target = "expired"
                 repository = Repository(connection, now, self.timeout_actor_id, row)
@@ -299,6 +307,8 @@ class Workflow:
             ).all()
         for application_id, pending_action in candidates:
             try:
+                if pending_action == "repair_cancelled":
+                    continue
                 if pending_action:
                     self.finish_terminal(application_id, pending_action)
                 else:

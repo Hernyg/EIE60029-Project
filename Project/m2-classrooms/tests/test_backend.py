@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app.errors import Problem
 from app.main import create_app
 from app.settings import Settings
 
@@ -33,6 +34,7 @@ class Scenario:
         self.status_unavailable = False
         self.identity_unavailable = False
         self.repair = False
+        self.repair_starts_at = "2027-01-05T09:00:00+08:00"
         self.before_m1_write = None
         self.on_teacher_auth = None
 
@@ -78,7 +80,7 @@ class Scenario:
                     {
                         "source_module": "M3_REPAIR",
                         "source_record_id": "repair-1",
-                        "starts_at": "2027-01-05T09:00:00+08:00",
+                        "starts_at": self.repair_starts_at,
                         "ends_at": None,
                     }
                 ]
@@ -189,7 +191,10 @@ def scenario():
         clock=lambda: scenario.now,
     )
     with app.state.engine.begin() as connection:
-        connection.execute(text("TRUNCATE m2.application_events, m2.applications"))
+        connection.execute(text(
+            "TRUNCATE m2.repair_cancellation_items, m2.repair_cancellations, "
+            "m2.application_events, m2.applications"
+        ))
     with TestClient(app) as scenario.client:
         scenario.app = app
         yield scenario
@@ -390,3 +395,137 @@ def test_applicant_reads_decision_history_without_exposing_it_to_others(scenario
     ]
     assert scenario.call("GET", path + "/events", actor="student").status_code == 404
     assert scenario.call("GET", path + "/events", actor="admin").status_code == 404
+
+
+class TestRepairAuthorizer:
+    __test__ = False
+
+    def authorize(self, request, *, ticket_id, room_id):
+        if request.headers.get("X-Test-Repair-Actor") != "technician-1":
+            raise Problem(403, "FORBIDDEN", "Repair coordination denied.")
+        return "technician-1"
+
+
+def repair_client(scenario, *, release_supported=True):
+    app = create_app(
+        Settings(
+            database_url=scenario.app.state.engine.url.render_as_string(hide_password=False),
+            d_base_url="http://d.test",
+            m1_base_url="http://m1.test",
+            m1_service_token="m1-secret",
+            coordination_secret="test-only-coordination-secret",
+            m1_repair_cancel_supported=release_supported,
+            sweep_seconds=0,
+        ),
+        policy=scenario,
+        repair_authorizer=TestRepairAuthorizer(),
+        transport=httpx.MockTransport(scenario.request),
+        clock=lambda: scenario.now,
+    )
+    return app, TestClient(app)
+
+
+def approved_repair_request(scenario, client):
+    path = scenario.advance_to_level_two()
+    approved = scenario.call("POST", path + "/approve", actor="campus", json={"stage": 2})
+    assert approved.status_code == 200, approved.text
+    scenario.repair = True
+    params = {
+        "room_id": "room-1",
+        "starts_at": scenario.application["starts_at"],
+        "ends_at": scenario.application["ends_at"],
+    }
+    headers = {"X-Test-Repair-Actor": "technician-1"}
+    preview = client.get("/api/v1/repair-coordination/conflicts", params=params, headers=headers)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["total"] == 1
+    body = {
+        "ticket_id": "repair-1",
+        **params,
+        "m3_restriction_id": "repair-1",
+        "applications": [
+            {
+                "application_id": item["application_id"],
+                "version": item["version"],
+                "approval_attempt_id": item["approval_attempt_id"],
+            }
+            for item in preview.json()["items"]
+        ],
+        "conflict_token": preview.json()["conflict_token"],
+        "reason": "Confirmed classroom repair",
+    }
+    return path, headers, body
+
+
+def test_repair_cancellation_fails_closed_and_releases_only_m2(scenario):
+    unauthenticated = scenario.client.get(
+        "/api/v1/repair-coordination/conflicts",
+        params={"room_id": "room-1", "starts_at": scenario.application["starts_at"]},
+    )
+    assert unauthenticated.status_code == 503
+    app, client = repair_client(scenario)
+    with client:
+        path, headers, body = approved_repair_request(scenario, client)
+        assert client.post(
+            "/api/v1/repair-coordination/cancellations/op-1", json=body
+        ).status_code == 403
+        scenario.repair_starts_at = "2027-01-06T09:30:00+08:00"
+        uncovered = client.post(
+            "/api/v1/repair-coordination/cancellations/op-1", json=body, headers=headers
+        )
+        assert uncovered.status_code == 409
+        assert uncovered.json()["error"]["code"] == "REPAIR_PROTECTION_REQUIRED"
+        scenario.repair_starts_at = "2027-01-05T09:00:00+08:00"
+        result = client.post(
+            "/api/v1/repair-coordination/cancellations/op-1", json=body, headers=headers
+        )
+        assert result.status_code == 200, result.text
+        assert result.json()["status"] == "confirmed"
+        assert result.json()["items"][0]["status"] == "confirmed"
+        assert scenario.call("GET", path).json()["status"] == "repair_cancelled"
+        assert scenario.release_reasons == ["M2_REPAIR_CANCELLED"]
+        assert client.get(
+            "/api/v1/repair-coordination/cancellations/op-1", headers=headers
+        ).json() == result.json()
+        assert client.post(
+            "/api/v1/repair-coordination/cancellations/op-1", json=body, headers=headers
+        ).json() == result.json()
+        assert scenario.release_reasons == ["M2_REPAIR_CANCELLED"]
+        with app.state.engine.connect() as connection:
+            actions = connection.execute(text(
+                "SELECT action FROM m2.application_events "
+                "WHERE application_id = :application_id ORDER BY id"
+            ), {"application_id": body["applications"][0]["application_id"]}).scalars().all()
+        assert actions[-2:] == ["repair_cancellation_requested", "repair_cancelled"]
+
+
+def test_repair_cancellation_stays_pending_until_protection_and_release_confirmed(scenario):
+    app, client = repair_client(scenario)
+    with client:
+        path, headers, body = approved_repair_request(scenario, client)
+        scenario.lose_release = scenario.status_unavailable = True
+        pending = client.post(
+            "/api/v1/repair-coordination/cancellations/op-2", json=body, headers=headers
+        )
+        assert pending.status_code == 200, pending.text
+        assert pending.json()["status"] == "pending"
+        assert scenario.call("GET", path).json()["pending_action"] == "repair_cancelled"
+        changed = {**body, "reason": "Another reason"}
+        assert client.post(
+            "/api/v1/repair-coordination/cancellations/op-2", json=changed, headers=headers
+        ).status_code == 409
+        scenario.repair = False
+        scenario.status_unavailable = False
+        app.state.workflow.sweep()
+        app.state.workflow.expire(body["applications"][0]["application_id"])
+        app.state.repair_coordination.sweep()
+        assert client.get(
+            "/api/v1/repair-coordination/cancellations/op-2", headers=headers
+        ).json()["status"] == "pending"
+        scenario.repair = True
+        # A stored intent can be recovered by the periodic worker after a lost response.
+        app.state.repair_coordination.sweep()
+        assert client.get(
+            "/api/v1/repair-coordination/cancellations/op-2", headers=headers
+        ).json()["status"] == "confirmed"
+        assert scenario.call("GET", path).json()["status"] == "repair_cancelled"

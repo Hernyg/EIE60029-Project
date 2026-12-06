@@ -207,11 +207,12 @@ class M1Gateway:
     def path(self):
         return f"/restrictions/M2_APPROVAL/{self.record_id}"
 
-    def check_repairs(self, application):
+    def preview(self, room_id, starts_at, ends_at):
+        params = {"starts_at": starts_at.astimezone(UTC).isoformat()}
+        if ends_at is not None:
+            params["ends_at"] = ends_at.astimezone(UTC).isoformat()
         response = self.request(
-            "GET",
-            f"/rooms/{quote(application.room_id, safe='')}/conflicts",
-            params=self.period(application),
+            "GET", f"/rooms/{quote(room_id, safe='')}/conflicts", params=params
         )
         if response.status_code != 200:
             raise self.unavailable()
@@ -219,10 +220,16 @@ class M1Gateway:
             preview = ConflictPreview.model_validate_json(response.content)
         except ValidationError:
             raise self.unavailable() from None
-        if preview.room_id != application.room_id or any(
+        if preview.room_id != room_id or any(
             r.source_module not in ("M3_REPAIR", "M2_APPROVAL") for r in preview.restrictions
         ):
             raise self.unavailable()
+        return preview
+
+    def check_repairs(self, application):
+        preview = self.preview(
+            application.room_id, application.starts_at, application.ends_at
+        )
         if any(r.source_module == "M3_REPAIR" for r in preview.restrictions):
             raise Problem(409, "ROOM_UNDER_REPAIR", "The room is under repair for that period.")
 
