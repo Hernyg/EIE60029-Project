@@ -323,3 +323,33 @@ def test_withdrawal_racing_final_approval_releases_only_its_attempt(scenario):
     assert scenario.writes == [attempt]
     assert scenario.restrictions[attempt]["status"] == "released"
     assert scenario.release_reasons == ["M2_WITHDRAWN"]
+
+
+def test_same_stage_stale_decision_after_m1_attempt(scenario):
+    path = scenario.advance_to_level_two()
+    version = scenario.call("GET", path).json()["version"]
+    scenario.repair = True
+    decision = {"stage": 2, "expected_version": version}
+    refused = scenario.call("POST", path + "/approve", actor="campus", json=decision)
+    assert refused.json()["error"]["code"] == "ROOM_UNDER_REPAIR"
+    withdrawal = scenario.call("POST", path + "/withdraw", json={"expected_version": version})
+    assert withdrawal.status_code == 409
+    assert withdrawal.json()["error"]["code"] == "STALE_APPLICATION"
+    decision["reason"] = "Scheduling conflict"
+    stale = scenario.call("POST", path + "/reject", actor="campus", json=decision)
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "STALE_APPLICATION"
+    assert scenario.release_reasons == []
+    current = scenario.call("GET", path).json()
+    assert current["version"] == version + 1
+    decision["expected_version"] = current["version"]
+    rejected = scenario.call("POST", path + "/reject", actor="campus", json=decision)
+    assert rejected.json()["status"] == "rejected"
+    assert rejected.json()["version"] == current["version"] + 2
+    with scenario.app.state.engine.connect() as connection:
+        versions = connection.execute(
+            text("SELECT application_version FROM m2.application_events "
+                 "WHERE application_id = :application_id ORDER BY id"),
+            {"application_id": current["application_id"]},
+        ).scalars().all()
+    assert versions == [1, 2, 3, 3, 4, 5]

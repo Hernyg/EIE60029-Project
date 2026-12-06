@@ -27,6 +27,7 @@ applications = Table(
     "applications",
     metadata,
     Column("application_id", String(32), primary_key=True),
+    Column("version", BigInteger, nullable=False, server_default="1"),
     Column("applicant_id", String(64), nullable=False),
     Column("room_id", String(64), nullable=False),
     Column("starts_at", timestamp, nullable=False),
@@ -77,6 +78,7 @@ events = Table(
     ),
     Column("at", timestamp, nullable=False),
     Column("actor_id", String(64), nullable=False),
+    Column("application_version", BigInteger),
     Column("action", String(32), nullable=False),
     Column("previous_status", String(24)),
     Column("status", String(24), nullable=False),
@@ -135,7 +137,7 @@ class Repository:
             self.connection.execute(
                 update(applications)
                 .where(applications.c.application_id == self.row["application_id"])
-                .values(updated_at=self.now, **values)
+                .values(updated_at=self.now, version=applications.c.version + 1, **values)
                 .returning(applications)
             )
             .mappings()
@@ -146,6 +148,7 @@ class Repository:
         self.connection.execute(
             insert(events).values(
                 application_id=self.row["application_id"],
+                application_version=self.row["version"],
                 at=self.now,
                 actor_id=self.actor_id,
                 action=action,

@@ -24,6 +24,11 @@ def conflict(message):
     return Problem(409, "INVALID_TRANSITION", message)
 
 
+def require_version(row, expected_version):
+    if expected_version is not None and expected_version != row["version"]:
+        raise Problem(409, "STALE_APPLICATION", "Reload the application before continuing.")
+
+
 class ScopedIdentity:
     def __init__(self, actor, policy, application):
         self.actor, self.policy, self.application = actor, policy, application
@@ -113,11 +118,13 @@ class Workflow:
             raise not_found()
         return Repository(connection, self.clock(), actor_id, row)
 
-    def approve(self, actor, token, application_id, stage):
+    def approve(self, actor, token, application_id, stage, expected_version=None):
         self.expire(application_id, actor=actor, stage=stage)
         with self.engine.begin() as connection:
             repository = self.locked(connection, application_id, actor.id)
-            application = self.decision_application(repository, actor, stage)
+            application = self.decision_application(
+                repository, actor, stage, expected_version=expected_version
+            )
             service = self.service(repository, actor, application)
             final = service.is_final_approval(actor.id, application)
             if not final:
@@ -156,23 +163,26 @@ class Workflow:
                 return repository.row
         raise failure
 
-    def decision_application(self, repository, actor, stage, *, action=None):
+    def decision_application(self, repository, actor, stage, *, action=None, expected_version=None):
         row = repository.row
         if not ScopedIdentity(actor, self.policy, to_application(row)).is_approver_authorized(
             actor.id, row["room_id"], stage
         ):
             raise ApplicationForbidden("User is not authorized to decide at this stage.")
+        require_version(row, expected_version)
         if row["status"] != PENDING[stage - 1] or row["stage_deadline"] <= repository.now:
             raise conflict("The application is not awaiting a decision at this stage.")
         if row["pending_action"] is not None and row["pending_action"] != action:
             raise conflict("A terminal action is already in progress.")
         return to_application(row)
 
-    def reject(self, actor, application_id, stage, reason):
+    def reject(self, actor, application_id, stage, reason, expected_version=None):
         self.expire(application_id, actor=actor, stage=stage)
         with self.engine.begin() as connection:
             repository = self.locked(connection, application_id, actor.id)
-            application = self.decision_application(repository, actor, stage, action="rejected")
+            application = self.decision_application(
+                repository, actor, stage, action="rejected", expected_version=expected_version
+            )
             rejected = self.service(repository, actor, application).rejection(
                 actor.id, application, reason
             )
@@ -180,7 +190,7 @@ class Workflow:
                 return repository.row
         return self.finish_terminal(application_id, "rejected")
 
-    def withdraw(self, actor, application_id):
+    def withdraw(self, actor, application_id, expected_version=None):
         self.expire(application_id, actor=actor)
         with self.engine.begin() as connection:
             repository = self.locked(connection, application_id, actor.id)
@@ -196,6 +206,7 @@ class Workflow:
                 raise conflict("The approval stage expired.")
             if self.policy.can_withdraw(actor, application) is not True:
                 raise ApplicationForbidden("Withdrawal was not authorized.")
+            require_version(repository.row, expected_version)
             if self.plan_terminal(repository, replace(application, status="withdrawn")):
                 return repository.row
         return self.finish_terminal(application_id, "withdrawn")

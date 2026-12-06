@@ -100,3 +100,22 @@ Run the picker tests from the repository root with Node.js 22:
 ```powershell
 node --test Project/m2-classrooms/tests/room-picker.test.mjs
 ```
+
+## Reviewing a current application
+
+Detail and list responses include `version`. Include its value as `expected_version`
+alongside `stage` when approving or rejecting. M2 checks it under the application row
+lock before recording the decision or contacting M1. A stale review receives
+`409 STALE_APPLICATION`. Fetch the application again and review its current state.
+Withdrawal also accepts an optional JSON body with `expected_version`. An owner can
+repeat a completed withdrawal idempotently. Existing stage-only decisions and bodyless
+withdrawals retain their original behavior.
+
+Revision 0002 establishes version 1 for existing records. Starting a restriction attempt,
+recording a release intent and completing a transition each advance the application
+version. New audit events carry the resulting version. Earlier events retain their original
+timestamps and ordering without an inferred revision.
+
+The room picker preview reads D's catalogue and supplies the selected room ID. An
+authenticated application form and its D browser bridge remain outstanding. Editable fields,
+eligible stages and approval restart behavior still require team agreement under EIE-52.

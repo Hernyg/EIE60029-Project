@@ -40,8 +40,12 @@ class Submission(BaseModel):
         return self
 
 
-class Approval(BaseModel):
+class Withdrawal(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    expected_version: Annotated[int, Field(strict=True, ge=1)] | None = None
+
+
+class Approval(Withdrawal):
     stage: Stage
 
 
@@ -50,6 +54,7 @@ class Rejection(Approval):
 
 
 class ApplicationView(BaseModel):
+    version: int
     application_id: str
     applicant_id: str
     room_id: str
@@ -197,14 +202,16 @@ def create_app(settings=None, *, policy: RoomPolicy | None = None, transport=Non
 
     @app.post("/api/v1/applications/{application_id}/approve", response_model=ApplicationView)
     def approve(application_id: str, body: Approval, user: User):
-        return workflow.approve(*user, application_id, body.stage)
+        return workflow.approve(*user, application_id, body.stage, body.expected_version)
 
     @app.post("/api/v1/applications/{application_id}/reject", response_model=ApplicationView)
     def reject(application_id: str, body: Rejection, user: User):
-        return workflow.reject(user[0], application_id, body.stage, body.reason)
+        return workflow.reject(
+            user[0], application_id, body.stage, body.reason, body.expected_version
+        )
 
     @app.post("/api/v1/applications/{application_id}/withdraw", response_model=ApplicationView)
-    def withdraw(application_id: str, user: User):
-        return workflow.withdraw(user[0], application_id)
+    def withdraw(application_id: str, user: User, body: Withdrawal | None = None):
+        return workflow.withdraw(user[0], application_id, body.expected_version if body else None)
 
     return app
