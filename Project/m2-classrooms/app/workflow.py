@@ -6,7 +6,7 @@ from sqlalchemy import func, or_, select
 
 from app.applications import ApplicationForbidden, ApplicationService
 from app.errors import Problem
-from app.store import PENDING, Repository, applications, fetch, to_application
+from app.store import PENDING, Repository, applications, events, fetch, to_application
 
 logger = logging.getLogger(__name__)
 RELEASE_REASONS = {
@@ -87,6 +87,22 @@ class Workflow:
             if self.policy.can_decide(actor, row["room_id"], stage) is True:
                 return row
         raise not_found()
+
+    def history(self, actor, application_id, limit, offset):
+        with self.engine.connect() as connection:
+            application = fetch(connection, application_id)
+            if application is None or application["applicant_id"] != actor.id:
+                raise not_found()
+            scope = events.c.application_id == application_id
+            items = (
+                connection.execute(
+                    select(events).where(scope).order_by(events.c.id).limit(limit).offset(offset)
+                )
+                .mappings()
+                .all()
+            )
+            total = connection.scalar(select(func.count()).select_from(events).where(scope))
+        return {"items": items, "total": total, "limit": limit, "offset": offset}
 
     def list(self, actor, limit, offset, room_id, stage):
         if room_id is None:

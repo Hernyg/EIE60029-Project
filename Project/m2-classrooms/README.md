@@ -51,6 +51,7 @@ RFC 3339 start/end values with offsets.
 | `POST /api/v1/applications` | `room_id`, `starts_at`, `ends_at`, `purpose`. Create at level 1. |
 | `GET /api/v1/applications` | List own applications. `room_id` and `stage` together select an authorized approval queue. Supports `limit` and `offset`. |
 | `GET /api/v1/applications/{id}` | Read your own application or one awaiting your scoped decision. |
+| `GET /api/v1/applications/{id}/events` | Applicant-only, paginated decision and operation history. |
 | `POST /api/v1/applications/{id}/approve` | JSON with the expected `stage` (1 or 2). Final approval requires confirmation of the M1 restriction. |
 | `POST /api/v1/applications/{id}/reject` | JSON with expected `stage` and a nonblank `reason`. |
 | `POST /api/v1/applications/{id}/withdraw` | Applicant-only request. The current policy provider must explicitly permit it. |
@@ -61,7 +62,9 @@ lookup. If the application is still at the same stage, the same authorized appro
 can retry with the same stage and M2 reuses the persisted attempt ID. If the request's
 outcome was lost, retrieve the application to check its state. Rejection,
 withdrawal and expiry fence or release only the associated `M2_APPROVAL` record.
-When release cannot be confirmed, the API exposes the requested terminal transition
+When a DELETE response is lost, M2 checks M1's source-owned restriction status and
+accepts only a matching released record and reason. When release cannot be confirmed,
+the API exposes the requested terminal transition
 in `pending_action` and the worker retries it. The worker also expires pending
 stages after 24 hours. `M2_SWEEP_SECONDS` defaults to 60, and zero disables the
 worker. `M2_TIMEOUT_ACTOR_ID` labels automatic actions in the local audit and M1 write.

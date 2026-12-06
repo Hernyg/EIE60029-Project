@@ -123,7 +123,12 @@ class Scenario:
             return httpx.Response(200 if state else 201, json=self.restrictions[record])
         if request.method == "DELETE":
             self.release_reasons.append(request.url.params["reason"])
-            self.restrictions[record] = {"status": "released"}
+            self.restrictions[record] = {
+                "source_module": source,
+                "source_record_id": record,
+                "status": "released",
+                "release_reason": request.url.params["reason"],
+            }
             if self.lose_release:
                 self.lose_release = False
                 raise httpx.ReadTimeout("release response lost")
@@ -204,8 +209,10 @@ def test_multilevel_approval_recovers_lost_response_and_withdraws(scenario):
     assert final.json()["status"] == "approved"
     assert scenario.writes == [final.json()["approval_attempt_id"]]
     scenario.lose_release = True
+    scenario.status_unavailable = True
     assert scenario.call("POST", path + "/withdraw").status_code == 503
     assert scenario.call("GET", path).json()["pending_action"] == "withdrawn"
+    scenario.status_unavailable = False
     assert scenario.call("POST", path + "/withdraw").json()["status"] == "withdrawn"
     assert scenario.release_reasons == ["M2_WITHDRAWN", "M2_WITHDRAWN"]
     with scenario.app.state.engine.connect() as connection:
@@ -347,9 +354,39 @@ def test_same_stage_stale_decision_after_m1_attempt(scenario):
     assert rejected.json()["status"] == "rejected"
     assert rejected.json()["version"] == current["version"] + 2
     with scenario.app.state.engine.connect() as connection:
-        versions = connection.execute(
-            text("SELECT application_version FROM m2.application_events "
-                 "WHERE application_id = :application_id ORDER BY id"),
-            {"application_id": current["application_id"]},
-        ).scalars().all()
+        versions = (
+            connection.execute(
+                text(
+                    "SELECT application_version FROM m2.application_events "
+                    "WHERE application_id = :application_id ORDER BY id"
+                ),
+                {"application_id": current["application_id"]},
+            )
+            .scalars()
+            .all()
+        )
     assert versions == [1, 2, 3, 3, 4, 5]
+
+
+def test_lost_release_response_is_confirmed_by_m1_status(scenario):
+    path = scenario.advance_to_level_two()
+    approved = scenario.call("POST", path + "/approve", actor="campus", json={"stage": 2})
+    assert approved.status_code == 200
+    scenario.lose_release = True
+    withdrawn = scenario.call("POST", path + "/withdraw")
+    assert withdrawn.status_code == 200
+    assert withdrawn.json()["status"] == "withdrawn"
+    assert withdrawn.json()["pending_action"] is None
+    assert scenario.release_reasons == ["M2_WITHDRAWN"]
+
+
+def test_applicant_reads_decision_history_without_exposing_it_to_others(scenario):
+    path = scenario.advance_to_level_two()
+    history = scenario.call("GET", path + "/events")
+    assert history.status_code == 200
+    assert [entry["action"] for entry in history.json()["items"]] == [
+        "submitted",
+        "approved_level_1",
+    ]
+    assert scenario.call("GET", path + "/events", actor="student").status_code == 404
+    assert scenario.call("GET", path + "/events", actor="admin").status_code == 404

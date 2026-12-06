@@ -70,6 +70,26 @@ class ApplicationView(BaseModel):
     pending_action: str | None
 
 
+class ApplicationEvent(BaseModel):
+    id: int
+    application_id: str
+    application_version: int | None
+    at: datetime
+    actor_id: str
+    action: str
+    previous_status: str | None
+    status: str
+    approval_attempt_id: str | None
+    reason: str | None
+
+
+class ApplicationEventPage(BaseModel):
+    items: list[ApplicationEvent]
+    total: int
+    limit: int
+    offset: int
+
+
 class ApplicationPage(BaseModel):
     items: list[ApplicationView]
     total: int
@@ -199,6 +219,15 @@ def create_app(settings=None, *, policy: RoomPolicy | None = None, transport=Non
     @app.get("/api/v1/applications/{application_id}", response_model=ApplicationView)
     def get(application_id: str, user: User):
         return workflow.get(user[0], application_id)
+
+    @app.get("/api/v1/applications/{application_id}/events", response_model=ApplicationEventPage)
+    def history(
+        application_id: str,
+        user: User,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+    ):
+        return workflow.history(user[0], application_id, limit, offset)
 
     @app.post("/api/v1/applications/{application_id}/approve", response_model=ApplicationView)
     def approve(application_id: str, body: Approval, user: User):

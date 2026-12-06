@@ -149,6 +149,14 @@ class Restriction(BaseModel):
     status: str
 
 
+class ReleasedRestriction(BaseModel):
+    model_config = ConfigDict(strict=True)
+    source_module: str
+    source_record_id: str
+    status: str
+    release_reason: str | None
+
+
 class ConflictingRestriction(BaseModel):
     model_config = ConfigDict(strict=True)
     source_module: str
@@ -270,6 +278,32 @@ class M1Gateway:
         )
 
     def release(self, *, actor_id, reason):
-        response = self.request("DELETE", self.path, actor_id=actor_id, params={"reason": reason})
-        if response.status_code != 204:
-            raise self.unavailable()
+        try:
+            response = self.request(
+                "DELETE", self.path, actor_id=actor_id, params={"reason": reason}
+            )
+        except Problem as error:
+            if error.code != "M1_UNAVAILABLE":
+                raise
+        else:
+            if response.status_code == 204:
+                return
+            if response.status_code in (401, 403):
+                raise self.unavailable()
+
+        # A lost DELETE response is resolved only by M1's source-owned status API.
+        # A missing record, malformed body, or a different release reason stays pending.
+        status = self.request("GET", self.path)
+        if status.status_code == 200:
+            try:
+                record = ReleasedRestriction.model_validate_json(status.content)
+            except ValidationError:
+                raise self.unavailable() from None
+            if (
+                record.source_module == "M2_APPROVAL"
+                and record.source_record_id == self.record_id
+                and record.status == "released"
+                and record.release_reason == reason
+            ):
+                return
+        raise self.unavailable()
