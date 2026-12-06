@@ -1,16 +1,86 @@
 # M2 classrooms
 
-Owner: Natalia.
+Owner: Natalia. Backend MVP: EIE-71. [M2 requirements](../../Notes/requirements/m2-room-booking.md)
 
-Classroom applications, approvals and timeouts; request availability changes through M1.
+M2 stores whole-room applications, stage deadlines, decision history and M1 restriction
+references in its own PostgreSQL schema. Pending applications hold no seats. After each
+required stage is approved, M2 uses M1's atomic `reject` conflict mode to protect the room
+without displacing seat bookings.
 
-The room picker uses D's public room catalogue and submits the selected catalogue ID as `room_id` when mounted inside a form. The booking application and approval workflow are separate work.
+## Run locally
 
-- `app/`: application code.
-- `preview/`: standalone room-picker preview using the Campus portal stylesheet.
-- `migrations/`: module-owned versioned schema changes.
-- `seeds/`: idempotent synthetic/reference data, separate from migrations.
-- `tests/`: module behavior and database/API tests.
+Use Python 3.13, uv and a dedicated PostgreSQL database. From `Project/m2-classrooms`,
+one disposable local setup is:
+
+```sh
+docker run --rm -d --name campus-m2-postgres \
+  -p 127.0.0.1:55433:5432 -e POSTGRES_USER=m2 \
+  -e POSTGRES_PASSWORD=m2-local -e POSTGRES_DB=m2 postgres:17
+uv sync --python 3.13
+export M2_DATABASE_URL='postgresql+psycopg://m2:m2-local@127.0.0.1:55433/m2'
+uv run alembic upgrade head
+uv run uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8003
+```
+
+Open [Swagger UI](http://127.0.0.1:8003/docs), or call `/health/live` for process liveness
+and `/health/ready` to check PostgreSQL. To connect the producer services, use the
+[D setup guide](../d-shared/README.md) and [M1 setup guide](../m1-reservations/README.md).
+Export `M2_D_BASE_URL` and `M2_M1_BASE_URL` if their addresses differ from
+`http://127.0.0.1:8000` and `http://127.0.0.1:8001`. Set `M2_M1_SERVICE_TOKEN`
+to the same value that M1 receives as `M1_M2_SERVICE_TOKEN`. For separate migration
+and runtime users, set `M2_MIGRATION_DATABASE_URL` and grant the runtime user schema
+usage, select/insert/update on `m2.applications`, insert on `m2.application_events`
+and usage on its ID sequence.
+
+D's current public API supplies bearer session validation, roles, the password-change
+flag and the room catalogue. It does not supply room-scoped teacher eligibility,
+current approver assignments, level counts or withdrawal authorization. A deployment
+can compose the app with an authorized implementation through `create_app(policy=...)`
+using the `RoomPolicy` protocol in `app/clients.py`. The default returns 503 for
+policy-dependent actions. A generic administrator role grants no approval privilege.
+Self-decisions are refused while that policy remains unconfirmed. The tests use
+explicit synthetic room assignments to exercise the workflow.
+
+## HTTP endpoints
+
+All application routes use `Authorization: Bearer <D session token>`. Use
+RFC 3339 start/end values with offsets.
+
+| Method and path | Request and behavior |
+| --- | --- |
+| `POST /api/v1/applications` | `room_id`, `starts_at`, `ends_at`, `purpose`. Create at level 1. |
+| `GET /api/v1/applications` | List own applications. `room_id` and `stage` together select an authorized approval queue. Supports `limit` and `offset`. |
+| `GET /api/v1/applications/{id}` | Read your own application or one awaiting your scoped decision. |
+| `POST /api/v1/applications/{id}/approve` | JSON with the expected `stage` (1 or 2). Final approval requires confirmation of the M1 restriction. |
+| `POST /api/v1/applications/{id}/reject` | JSON with expected `stage` and a nonblank `reason`. |
+| `POST /api/v1/applications/{id}/withdraw` | Applicant-only request. The current policy provider must explicitly permit it. |
+
+M1 conflicts return 409 with the producer's conflict code. An uncertain restriction
+write returns 503 unless M1 confirms exactly the attempted restriction via status
+lookup. If the application is still at the same stage, the same authorized approver
+can retry with the same stage and M2 reuses the persisted attempt ID. If the request's
+outcome was lost, retrieve the application to check its state. Rejection,
+withdrawal and expiry fence or release only the associated `M2_APPROVAL` record.
+When release cannot be confirmed, the API exposes the requested terminal transition
+in `pending_action` and the worker retries it. The worker also expires pending
+stages after 24 hours. `M2_SWEEP_SECONDS` defaults to 60, and zero disables the
+worker. `M2_TIMEOUT_ACTOR_ID` labels automatic actions in the local audit and M1 write.
+
+## Integration limits
+
+- M2 checks for active repair protection through the public M1 preview and relies on M1's
+  locked restriction creation to reject final approval if a repair won the race. M3 can see
+  active M2 restrictions in its existing conflict preview. The classroom cancellation and
+  confirmation proposal has no agreed service authorization or public workflow contract.
+  M2 does not accept repair-driven classroom cancellations through its applicant endpoints.
+  See the [M3 API](../contracts/m3-api.md) and [coordination proposal](../contracts/m2-m3-repair-coordination-proposal.md).
+- Decisions, attempts, and terminal transitions are audited locally. Shared D audit
+  ingestion and notification delivery are pending producer contracts.
+- The backend is served directly by M2. A D browser proxy for M2 has no public contract.
+
+[Verification commands](tests/README.md) cover schema migration, workflow and optional
+live D/M1 acceptance. Select a room in the existing preview to inspect the catalogue ID
+that the picker submits when mounted inside a form.
 
 ## Try the room picker
 

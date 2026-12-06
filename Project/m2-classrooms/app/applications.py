@@ -28,7 +28,6 @@ class ClassroomApplication:
 
 
 class ApplicationService:
-
     def __init__(
         self,
         repository,
@@ -41,24 +40,15 @@ class ApplicationService:
         self.approval_policy = approval_policy
         self.m1_gateway = m1_gateway
 
-
     def submit(self, actor_id: str, request: ApplicationRequest):
-        if not self.identity.is_teacher_authorized(
-            actor_id, request.room_id
-        ):
-            raise ApplicationForbidden(
-                "User is not authorized to submit classroom applications."
-            )
+        if not self.identity.is_teacher_authorized(actor_id, request.room_id):
+            raise ApplicationForbidden("User is not authorized to submit classroom applications.")
 
         if request.ends_at <= request.starts_at:
-            raise ValueError(
-                "Application end time must be after start time."
-            )
+            raise ValueError("Application end time must be after start time.")
 
         if not request.purpose.strip():
-            raise ValueError(
-                "Application purpose must not be empty."
-            )
+            raise ValueError("Application purpose must not be empty.")
 
         application = ClassroomApplication(
             applicant_id=actor_id,
@@ -71,50 +61,42 @@ class ApplicationService:
         self.repository.save(application)
         return application
 
-
     def reject(self, actor_id: str, application: ClassroomApplication, reason: str):
+        rejected = self.rejection(actor_id, application, reason)
+        self.repository.save(rejected)
+        return rejected
+
+    def rejection(self, actor_id: str, application: ClassroomApplication, reason: str):
         if application.status == "pending_level_1":
             stage = 1
         elif application.status == "pending_level_2":
             stage = 2
         else:
-            raise ValueError(
-                "Application is not awaiting an approval decision."
-            )
+            raise ValueError("Application is not awaiting an approval decision.")
 
-        if not self.identity.is_approver_authorized(
-            actor_id, application.room_id, stage=stage
-        ):
-            raise ApplicationForbidden(
-                "User is not authorized to reject classroom applications."
-            )
+        if not self.identity.is_approver_authorized(actor_id, application.room_id, stage=stage):
+            raise ApplicationForbidden("User is not authorized to reject classroom applications.")
 
-        rejected = replace(
+        return replace(
             application,
             status="rejected",
             rejection_reason=reason,
         )
 
-        self.repository.save(rejected)
-        return rejected
-
-
     def approve(self, actor_id: str, application: ClassroomApplication):
+        final = self.is_final_approval(actor_id, application)
+        return self.apply_approval(actor_id, application, final=final)
+
+    def is_final_approval(self, actor_id: str, application: ClassroomApplication):
         if application.status == "pending_level_1":
             stage = 1
         elif application.status == "pending_level_2":
             stage = 2
         else:
-            raise ValueError(
-                "Application is not awaiting approval."
-            )
+            raise ValueError("Application is not awaiting approval.")
 
-        if not self.identity.is_approver_authorized(
-            actor_id, application.room_id, stage=stage
-        ):
-            raise ApplicationForbidden(
-                "User is not authorized to approve classroom applications."
-            )
+        if not self.identity.is_approver_authorized(actor_id, application.room_id, stage=stage):
+            raise ApplicationForbidden("User is not authorized to approve classroom applications.")
 
         if self.approval_policy is None:
             raise ValueError("Approval policy is required.")
@@ -127,11 +109,12 @@ class ApplicationService:
         if stage == 2 and levels != 2:
             raise ValueError("Room does not require level 2 approval.")
 
-        if stage == 2 or levels == 1:
+        return stage == 2 or levels == 1
+
+    def apply_approval(self, actor_id: str, application: ClassroomApplication, *, final: bool):
+        if final:
             if self.m1_gateway is None:
-                raise ValueError(
-                    "M1 gateway is required for final approval."
-                )
+                raise ValueError("M1 gateway is required for final approval.")
 
             result = self.m1_gateway.create_restriction(
                 application=application,
@@ -139,9 +122,7 @@ class ApplicationService:
             )
 
             if not isinstance(result, dict) or result.get("status_code") not in (200, 201):
-                raise ValueError(
-                    "M1 restriction was not confirmed."
-                )
+                raise ValueError("M1 restriction was not confirmed.")
 
             approved = replace(
                 application,
