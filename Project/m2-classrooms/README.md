@@ -122,3 +122,39 @@ timestamps and ordering without an inferred revision.
 The room picker preview reads D's catalogue and supplies the selected room ID. An
 authenticated application form and its D browser bridge remain outstanding. Editable fields,
 eligible stages and approval restart behavior still require team agreement under EIE-52.
+
+
+## Classroom application interface
+
+The [classroom application preview](preview/classroom-applications.html) uses the
+existing plain HTML, CSS and JavaScript stack and the M2 room picker. It shows the
+application form, overview, details and decision history. Only active rooms offering
+`whole_room` booking appear in the picker. The form validates the selected room,
+start/end times and purpose before making a request.
+
+To view the preview on D's authenticated origin, start D using its local setup guide.
+From `Project/`, copy the M2 assets into the local D container:
+
+```sh
+docker compose cp m2-classrooms/app/room-picker.js d:/service/app/static/room-picker.js
+docker compose cp m2-classrooms/app/classroom-applications.js d:/service/app/static/classroom-applications.js
+docker compose cp m2-classrooms/preview/classroom-applications.html d:/service/app/static/classroom-applications.html
+docker compose cp m2-classrooms/preview/classroom-applications-preview.js d:/service/app/static/classroom-applications-preview.js
+docker compose cp m2-classrooms/preview/classroom-applications.css d:/service/app/static/classroom-applications.css
+```
+
+Sign in on D, then open
+[the application preview](http://127.0.0.1:8000/static/classroom-applications.html).
+D's `GET /api/v1/rooms` supplies room choices. The preview leaves submission and
+the overview disconnected because D currently has no classroom application bridge,
+and the D browser session cookie cannot be sent to M2's bearer-only API by this page.
+It does not request a token from the user or store a bearer credential.
+
+The reusable `mountClassroomApplications(root, { request, roomRequest })` controller
+accepts an authenticated `request(path, options)` function and calls M2's real
+create, list, detail and events endpoints. `roomRequest` calls D's room catalogue.
+An approved D same-origin proxy can supply these functions after its contract exists.
+The controller handles 401, 403, 409, stale-version, 422 and 503 responses. It does
+not expose withdrawal or editing controls while their lifecycle policy is under review.
+Run `node --test tests/room-picker.test.mjs tests/classroom-applications.test.mjs`
+to check the picker and API request handling.

@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { applicationClient } from "../app/classroom-applications.js";
+
+test("creates through M2 and loads the current user's overview and history", async () => {
+  const calls = [];
+  const client = applicationClient(async (path, options) => {
+    calls.push({ path, options });
+    return { ok: true, json: async () => ({ application_id: "app-1", items: [] }) };
+  });
+  const payload = {
+    room_id: "room-demo-101", starts_at: "2027-01-06T01:00:00.000Z",
+    ends_at: "2027-01-06T02:00:00.000Z", purpose: "Lecture",
+  };
+  await client.create(payload);
+  await client.list(0);
+  await client.detail("app-1");
+  await client.events("app-1", 0);
+  assert.deepEqual(calls.map(({ path }) => path), [
+    "/api/v1/applications",
+    "/api/v1/applications?limit=20&offset=0",
+    "/api/v1/applications/app-1",
+    "/api/v1/applications/app-1/events?limit=20&offset=0",
+  ]);
+  assert.equal(calls[0].options.method, "POST");
+  assert.deepEqual(JSON.parse(calls[0].options.body), payload);
+});
+
+test("reports authorization denial and stale versions", async () => {
+  const denied = applicationClient(async () => ({
+    ok: false, status: 403, json: async () => ({ error: { code: "FORBIDDEN" } }),
+  }));
+  await assert.rejects(denied.list(0), /not authorized/);
+
+  const stale = applicationClient(async () => ({
+    ok: false, status: 409, json: async () => ({ error: { code: "STALE_APPLICATION" } }),
+  }));
+  await assert.rejects(stale.detail("app-1"), /changed/);
+});
