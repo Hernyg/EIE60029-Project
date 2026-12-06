@@ -72,3 +72,50 @@ def test_authorized_teacher_creates_pending_application():
     assert len(repository.saved) == 1
     assert repository.saved[0] == application
     assert application.status == "pending_level_1"
+
+
+def test_application_rejects_end_time_before_start_time():
+    repository = RecordingRepository()
+    service = ApplicationService(
+        repository=repository,
+        identity=FakeTeacherIdentity(),
+    )
+
+    request = ApplicationRequest(
+        room_id="room-demo-101",
+        starts_at=datetime(2026, 12, 7, 16, 0, tzinfo=UTC),
+        ends_at=datetime(2026, 12, 7, 14, 0, tzinfo=UTC),
+        purpose="Academic meeting",
+    )
+
+    with pytest.raises(ValueError):
+        service.submit(
+            actor_id="user-teacher",
+            request=request,
+        )
+
+    assert repository.saved == []
+
+
+
+def test_application_rejects_empty_purpose():
+    repository = RecordingRepository()
+    service = ApplicationService(
+        repository=repository,
+        identity=FakeTeacherIdentity(),
+    )
+
+    request = ApplicationRequest(
+        room_id="room-demo-101",
+        starts_at=datetime(2026, 12, 7, 14, 0, tzinfo=UTC),
+        ends_at=datetime(2026, 12, 7, 16, 0, tzinfo=UTC),
+        purpose="   ",
+    )
+
+    with pytest.raises(ValueError):
+        service.submit(
+            actor_id="user-teacher",
+            request=request,
+        )
+
+    assert repository.saved == []

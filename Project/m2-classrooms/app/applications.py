@@ -15,6 +15,15 @@ class ApplicationRequest:
     purpose: str
 
 
+@dataclass(frozen=True)
+class ClassroomApplication:
+    applicant_id: str
+    room_id: str
+    starts_at: datetime
+    ends_at: datetime
+    purpose: str
+    status: str = "pending_level_1"
+
 class ApplicationService:
     def __init__(self, repository, identity):
         self.repository = repository
@@ -28,34 +37,23 @@ class ApplicationService:
                 "User is not authorized to submit classroom applications."
             )
 
-        raise NotImplementedError(
-            "Authorized classroom application submission is not implemented yet."
+        if request.ends_at <= request.starts_at:
+            raise ValueError(
+                "Application end time must be after start time."
+            )
+
+        if not request.purpose.strip():
+            raise ValueError(
+                "Application purpose must not be empty."
+            )
+
+        application = ClassroomApplication(
+            applicant_id=actor_id,
+            room_id=request.room_id,
+            starts_at=request.starts_at,
+            ends_at=request.ends_at,
+            purpose=request.purpose,
         )
 
-class FakeTeacherIdentity:
-    def is_teacher_authorized(self, actor_id, room_id):
-        return actor_id == "user-teacher" and room_id == "room-demo-101"
-
-
-def test_authorized_teacher_creates_pending_application():
-    repository = RecordingRepository()
-    service = ApplicationService(
-        repository=repository,
-        identity=FakeTeacherIdentity(),
-    )
-
-    request = ApplicationRequest(
-        room_id="room-demo-101",
-        starts_at=datetime(2026, 12, 5, 14, 0, tzinfo=UTC),
-        ends_at=datetime(2026, 12, 5, 16, 0, tzinfo=UTC),
-        purpose="Academic meeting",
-    )
-
-    application = service.submit(
-        actor_id="user-teacher",
-        request=request,
-    )
-
-    assert len(repository.saved) == 1
-    assert repository.saved[0] == application
-    assert application.status == "pending_level_1"
+        self.repository.save(application)
+        return application
