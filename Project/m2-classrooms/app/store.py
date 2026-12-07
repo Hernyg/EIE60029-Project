@@ -1,5 +1,4 @@
 from dataclasses import fields
-from datetime import timedelta
 
 from sqlalchemy import (
     BigInteger,
@@ -18,6 +17,7 @@ from sqlalchemy import (
 )
 
 from app.applications import ClassroomApplication
+from app.deadlines import CURRENT_STAGE_DEADLINE
 
 metadata = MetaData(schema="m2")
 timestamp = DateTime(timezone=True)
@@ -108,7 +108,7 @@ class Repository:
                         **vars(application),
                         created_at=self.now,
                         updated_at=self.now,
-                        stage_deadline=self.now + timedelta(hours=24),
+                        stage_deadline=CURRENT_STAGE_DEADLINE.deadline_for_stage(self.now),
                     )
                     .returning(applications)
                 )
@@ -119,7 +119,10 @@ class Repository:
             return
 
         previous = self.row["status"]
-        deadline = self.now + timedelta(hours=24) if application.status in PENDING else None
+        deadline = (
+            CURRENT_STAGE_DEADLINE.deadline_for_stage(self.now)
+            if application.status in PENDING else None
+        )
         self.change(
             status=application.status,
             rejection_reason=application.rejection_reason,

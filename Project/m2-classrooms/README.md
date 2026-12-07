@@ -69,6 +69,27 @@ in `pending_action` and the worker retries it. The worker also expires pending
 stages after 24 hours. `M2_SWEEP_SECONDS` defaults to 60, and zero disables the
 worker. `M2_TIMEOUT_ACTOR_ID` labels automatic actions in the local audit and M1 write.
 
+### Lifecycle policy groundwork
+
+`app/deadlines.py` defines deadline-calculator and working-calendar interfaces.
+An approved calendar provider must return explicit, timezone-aware working
+intervals for each requested date: an empty list means a confirmed non-working
+day; missing data fails closed. This can represent holidays and make-up
+workdays without assuming that weekends are always closed. The working-hours
+calculator is **not connected to application creation or stage changes**. M2
+still uses its 24 elapsed-hour development default through
+`ElapsedHoursDeadline`. The authoritative Fudan calendar, daily working
+intervals, and final timeout rule require team approval before activation.
+
+Application versions are already checked under a row lock for decisions, and
+earlier decisions remain in append-only application events. An edit endpoint,
+editable fields, edit authorization, and old/new field audit details remain
+disabled pending the EIE-71 lifecycle decisions. Withdrawal still requires an
+explicit injected `RoomPolicy.can_withdraw` decision; the default policy fails
+closed. When an M1 release is uncertain, M2 retains
+`pending_action=withdrawn` and retries the source-specific release before
+recording withdrawal as complete. No new withdrawal window has been enabled.
+
 ## Integration limits
 
 - M2 checks for active repair protection through the public M1 preview and relies on M1's
