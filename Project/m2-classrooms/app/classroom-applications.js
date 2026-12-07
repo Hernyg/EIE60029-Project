@@ -23,6 +23,16 @@ export function applicationStatusLabel(application) {
   return statusLabels[application.status] || application.status.replaceAll("_", " ");
 }
 
+export function applicationStatusTone(application) {
+  if (application.pending_action) return "warning";
+  if (application.status?.startsWith("pending_level_")) return "pending";
+  if (application.status === "approved") return "success";
+  if (["rejected", "expired", "repair_cancelled"].includes(application.status)) {
+    return "error";
+  }
+  return "neutral";
+}
+
 export function applicationPayload(form) {
   const values = new FormData(form);
   const roomId = String(values.get("room_id") || "").trim();
@@ -211,6 +221,7 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
           applicationStatusLabel(application),
           "application-status",
         );
+        state.dataset.tone = applicationStatusTone(application);
         button.append(room, period, state);
         button.addEventListener("click", () => showDetail(application.application_id));
         row.append(button);
@@ -250,6 +261,7 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
         applicationStatusLabel(application),
         "application-status",
       );
+      status.dataset.tone = applicationStatusTone(application);
       const period = paragraph(
         document,
         `${formatTime(application.starts_at)} – ${formatTime(application.ends_at)}`,
@@ -353,6 +365,7 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
   more.addEventListener("click", () => loadList());
   if (!client) {
     notice.textContent = "Application submission requires the campus authentication integration.";
+    notice.dataset.state = "warning";
     notice.hidden = false;
     listNotice.textContent = "Your applications will appear after authentication is connected.";
   } else {

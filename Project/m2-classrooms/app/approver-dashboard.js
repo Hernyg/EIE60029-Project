@@ -1,4 +1,6 @@
-import { applicationClient, applicationStatusLabel } from "./classroom-applications.js";
+import {
+  applicationClient, applicationStatusLabel, applicationStatusTone,
+} from "./classroom-applications.js";
 import { mountRoomPicker } from "./room-picker.js";
 
 function textNode(document, tag, text, className) {
@@ -51,12 +53,14 @@ export function mountApproverDashboard(root, { request, roomRequest } = {}) {
   more.hidden = true;
   if (!client) {
     notice.textContent = "Approval review requires the campus authentication integration.";
+    notice.dataset.state = "warning";
   }
 
   async function loadQueue(reset = false, preserveDetail = false) {
     if (!client || !scope || loading) return;
     if (reset) {
       authorizedIds.clear();
+      more.hidden = true;
       if (!preserveDetail) {
         detail.replaceChildren(textNode(document, "p", "Loading approval queue…"));
       }
@@ -65,6 +69,8 @@ export function mountApproverDashboard(root, { request, roomRequest } = {}) {
     queueButton.disabled = true;
     more.disabled = true;
     notice.textContent = "Loading applications awaiting a decision…";
+    notice.dataset.state = "pending";
+    notice.className = "";
     const pageOffset = reset ? 0 : offset;
     try {
       const page = await client.queue(scope.roomId, scope.stage, pageOffset);
@@ -77,12 +83,15 @@ export function mountApproverDashboard(root, { request, roomRequest } = {}) {
         const row = document.createElement("li");
         const button = textNode(document, "button", "", "application-row");
         button.type = "button";
+        const state = textNode(document, "span", applicationStatusLabel(application),
+          "application-status");
+        state.dataset.tone = applicationStatusTone(application);
         button.replaceChildren(
           textNode(document, "span", application.room_id, "application-room"),
           textNode(document, "span", `${application.applicant_id} · ${
             formatTime(application.starts_at)} – ${formatTime(application.ends_at)}`,
           "application-period"),
-          textNode(document, "span", applicationStatusLabel(application), "application-status"),
+          state,
         );
         button.addEventListener("click", () => showDetail(application.application_id));
         row.append(button);
@@ -93,6 +102,7 @@ export function mountApproverDashboard(root, { request, roomRequest } = {}) {
       notice.textContent = page.total === 0
         ? "No applications await your decision for this room and stage."
         : `Showing ${offset} of ${page.total} applications awaiting review.`;
+      notice.dataset.state = "neutral";
     } catch (error) {
       if (reset) {
         list.replaceChildren();
@@ -101,6 +111,7 @@ export function mountApproverDashboard(root, { request, roomRequest } = {}) {
         }
       }
       notice.textContent = error.message;
+      notice.dataset.state = "error";
       notice.className = "error-text";
       return;
     } finally {
@@ -114,6 +125,7 @@ export function mountApproverDashboard(root, { request, roomRequest } = {}) {
   function showApplication(application, message = "") {
     const heading = textNode(document, "h3", application.room_id);
     const state = textNode(document, "p", applicationStatusLabel(application), "application-status");
+    state.dataset.tone = applicationStatusTone(application);
     const applicant = textNode(document, "p", `Applicant: ${application.applicant_id}`);
     const period = textNode(document, "p", `Requested: ${formatTime(application.starts_at)} – ${
       formatTime(application.ends_at)}`);
@@ -144,6 +156,7 @@ export function mountApproverDashboard(root, { request, roomRequest } = {}) {
     let eventOffset = 0;
     async function load() {
       historyMore.disabled = true;
+      status.dataset.state = "pending";
       try {
         const page = await client.events(id, eventOffset);
         if (currentSelection !== selection) return;
@@ -154,8 +167,12 @@ export function mountApproverDashboard(root, { request, roomRequest } = {}) {
         eventOffset += page.items.length;
         historyMore.hidden = eventOffset >= page.total || page.items.length === 0;
         status.textContent = page.total === 0 ? "No decisions recorded yet." : "";
+        status.dataset.state = "neutral";
       } catch (error) {
-        if (currentSelection === selection) status.textContent = error.message;
+        if (currentSelection === selection) {
+          status.textContent = error.message;
+          status.dataset.state = "error";
+        }
       } finally {
         historyMore.disabled = false;
       }
@@ -187,16 +204,19 @@ export function mountApproverDashboard(root, { request, roomRequest } = {}) {
       if (currentSelection !== selection || approve.disabled) return;
       if (!authorizedIds.has(application.application_id)) {
         status.textContent = "Reload the approval queue before deciding.";
+        status.dataset.state = "error";
         return;
       }
       const rejectionReason = reason.value.trim();
       if (action === "reject" && !rejectionReason) {
         status.textContent = "Enter a reason before rejecting this application.";
+        status.dataset.state = "error";
         reason.focus();
         return;
       }
       approve.disabled = reject.disabled = true;
       status.textContent = action === "approve" ? "Approving application…" : "Rejecting application…";
+      status.dataset.state = "pending";
       try {
         const changed = action === "approve"
           ? await client.approve(application.application_id, scope.stage, application.version)
@@ -221,6 +241,7 @@ export function mountApproverDashboard(root, { request, roomRequest } = {}) {
       } catch (error) {
         if (currentSelection !== selection) return;
         status.textContent = error.message;
+        status.dataset.state = "error";
         await loadQueue(true);
         if (currentSelection !== selection) return;
         await showDetail(application.application_id);
@@ -261,6 +282,7 @@ export function mountApproverDashboard(root, { request, roomRequest } = {}) {
     const stage = Number(stageInput.value);
     if (!roomId || ![1, 2].includes(stage)) {
       notice.textContent = "Choose a room and approval stage.";
+      notice.dataset.state = "error";
       return;
     }
     scope = { roomId, stage };

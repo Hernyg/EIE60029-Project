@@ -233,6 +233,10 @@ docker compose cp m2-classrooms/preview/classroom-applications-preview.js d:/ser
 docker compose cp m2-classrooms/preview/classroom-applications.css d:/service/app/static/classroom-applications.css
 ```
 
+These are copied assets. After changing M2 JavaScript or CSS, copy the updated
+files again and hard-refresh the D-hosted preview; an older CSS copy can still
+show the previous error-colored submission notice.
+
 Sign in on D, then open
 [the application preview](http://127.0.0.1:8000/static/classroom-applications.html).
 D's `GET /api/v1/rooms` supplies room choices. The preview leaves submission and

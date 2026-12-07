@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applicationClient, applicationStatusLabel } from "../app/classroom-applications.js";
+import {
+  applicationClient, applicationStatusLabel, applicationStatusTone,
+} from "../app/classroom-applications.js";
 
 test("shows pending terminal operations and repair cancellations accurately", () => {
   assert.equal(
@@ -11,6 +13,14 @@ test("shows pending terminal operations and repair cancellations accurately", ()
     applicationStatusLabel({ status: "repair_cancelled", pending_action: null }),
     "Cancelled for repair",
   );
+});
+
+test("application status presentation distinguishes pending, success and failure", () => {
+  assert.equal(applicationStatusTone({ status: "pending_level_1" }), "pending");
+  assert.equal(applicationStatusTone({ status: "approved" }), "success");
+  assert.equal(applicationStatusTone({ status: "rejected" }), "error");
+  assert.equal(applicationStatusTone({ status: "withdrawn" }), "neutral");
+  assert.equal(applicationStatusTone({ status: "approved", pending_action: "withdrawn" }), "warning");
 });
 
 test("creates through M2 and loads the current user's overview and history", async () => {

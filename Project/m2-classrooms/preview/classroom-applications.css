@@ -6,7 +6,9 @@
 .classroom-page #application-form { max-width: 690px; }
 .classroom-page .time-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
 .classroom-page .time-hint { margin: -8px 0 24px; color: #637166; font-size: 13px; }
-.classroom-page #application-notice:not([hidden]) { display: block; padding: 14px 16px; margin: 0 0 20px; background: #fff2ec; border: 1px solid #e5c5bc; color: #7b3428; border-radius: 6px; }
+.classroom-page #application-notice:not([hidden]) { display: block; padding: 14px 16px; margin: 0 0 20px; background: #f3f5f2; border: 1px solid #cbd5ca; color: #34483b; border-radius: 6px; }
+.classroom-page #application-notice[data-state="error"]:not([hidden]) { background: #fff2ec; border-color: #e5c5bc; color: #7b3428; }
+.classroom-page #application-notice[data-state="warning"]:not([hidden]) { background: #fff3d6; border-color: #dfc586; color: #765312; }
 .classroom-page #application-notice[data-state="success"]:not([hidden]) { background: #e9f4ea; border-color: #abd0ad; color: #245038; }
 .classroom-page #room-picker [role="status"]:not(:empty) { margin: -10px 0 20px; color: #637166; }
 .classroom-page #room-picker button { margin: 0 0 18px; }
@@ -16,7 +18,11 @@
 .classroom-page .application-row p { margin: 0; }
 .classroom-page .application-room { font-weight: 700; }
 .classroom-page .application-period { color: #526350; }
-.classroom-page .application-status { color: #28543e; font-weight: 600; }
+.classroom-page .application-status { justify-self: start; display: inline-block; padding: 3px 8px; border-radius: 5px; background: #edf0ed; color: #485450; font-weight: 600; }
+.classroom-page .application-status[data-tone="pending"] { background: #eaf3fb; color: #1e4c78; }
+.classroom-page .application-status[data-tone="warning"] { background: #fff3d6; color: #765312; }
+.classroom-page .application-status[data-tone="success"] { background: #e9f4ea; color: #245038; }
+.classroom-page .application-status[data-tone="error"] { background: #fff2ec; color: #7b3428; }
 .classroom-page #application-detail { line-height: 1.6; overflow-wrap: anywhere; }
 .classroom-page #application-detail h3 { margin-bottom: 5px; }
 .classroom-page #application-detail ol { padding-left: 22px; }
