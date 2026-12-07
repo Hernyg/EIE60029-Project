@@ -154,10 +154,19 @@ class RepairCoordination:
         ).hexdigest()
         return rows, preview, token
 
-    def conflicts(self, request, room_id, starts_at, ends_at, limit, offset):
+    def conflicts(
+        self, request, room_id, starts_at, ends_at, limit, offset,
+        expected_conflict_token=None,
+    ):
         self.authorize(request, room_id=room_id)
         with self.workflow.engine.connect() as connection:
             rows, _preview, token = self.snapshot(connection, room_id, starts_at, ends_at)
+        if expected_conflict_token is not None and not hmac.compare_digest(
+            expected_conflict_token.encode("utf-8"), token.encode("ascii")
+        ):
+            raise coordination_error(
+                "CONFLICTS_CHANGED", "Refresh the classroom conflicts before continuing."
+            )
         items = [
             {
                 "application_id": row["application_id"],
@@ -319,19 +328,33 @@ class RepairCoordination:
     def sweep(self):
         if not self.release_supported:
             return
-        with self.workflow.engine.connect() as connection:
-            pending = connection.execute(
-                select(repair_cancellations.c.operation_id)
-                .where(repair_cancellations.c.status == "pending")
-                .order_by(repair_cancellations.c.created_at)
-                .limit(100)
-            ).scalars().all()
-        for operation_id in pending:
-            try:
-                self.resume(operation_id)
-            except Problem:
-                # A durable intent remains available for the next retry.
-                pass
+        after = None
+        while True:
+            query = select(
+                repair_cancellations.c.operation_id, repair_cancellations.c.created_at
+            ).where(repair_cancellations.c.status == "pending")
+            if after is not None:
+                query = query.where(or_(
+                    repair_cancellations.c.created_at > after[1],
+                    and_(
+                        repair_cancellations.c.created_at == after[1],
+                        repair_cancellations.c.operation_id > after[0],
+                    ),
+                ))
+            query = query.order_by(
+                repair_cancellations.c.created_at, repair_cancellations.c.operation_id
+            ).limit(100)
+            with self.workflow.engine.connect() as connection:
+                pending = connection.execute(query).all()
+            if not pending:
+                return
+            for operation_id, _created_at in pending:
+                try:
+                    self.resume(operation_id)
+                except Problem:
+                    # A durable intent remains available for the next retry.
+                    pass
+            after = pending[-1]
 
     def result(self, operation_id):
         with self.workflow.engine.connect() as connection:

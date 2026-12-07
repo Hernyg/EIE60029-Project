@@ -8,11 +8,12 @@ from threading import Event
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import insert, text
 
 from app.errors import Problem
 from app.main import create_app
 from app.settings import Settings
+from app.store import repair_cancellations
 
 
 class Scenario:
@@ -529,3 +530,99 @@ def test_repair_cancellation_stays_pending_until_protection_and_release_confirme
             "/api/v1/repair-coordination/cancellations/op-2", headers=headers
         ).json()["status"] == "confirmed"
         assert scenario.call("GET", path).json()["status"] == "repair_cancelled"
+
+
+def test_conflict_pages_require_the_same_full_snapshot(scenario):
+    _app, client = repair_client(scenario)
+    with client:
+        first_path, headers, body = approved_repair_request(scenario, client)
+        scenario.repair = False
+        second_path = scenario.advance_to_level_two()
+        scenario.repair = True
+        refused = scenario.call(
+            "POST", second_path + "/approve", actor="campus", json={"stage": 2}
+        )
+        assert refused.status_code == 409
+        params = {
+            "room_id": "room-1",
+            "starts_at": scenario.application["starts_at"],
+            "ends_at": scenario.application["ends_at"],
+            "limit": 1,
+        }
+        path = "/api/v1/repair-coordination/conflicts"
+        first = client.get(path, params={**params, "offset": 0}, headers=headers)
+        assert first.status_code == 200
+        assert first.json()["total"] == 2
+        token = first.json()["conflict_token"]
+        second = client.get(
+            path,
+            params={**params, "offset": 1, "expected_conflict_token": token},
+            headers=headers,
+        )
+        assert second.status_code == 200
+        assert second.json()["conflict_token"] == token
+        assert len(first.json()["items"] + second.json()["items"]) == 2
+        invalid = client.get(
+            path,
+            params={**params, "offset": 1, "expected_conflict_token": "é"},
+            headers=headers,
+        )
+        assert invalid.status_code == 409
+        assert invalid.json()["error"]["code"] == "CONFLICTS_CHANGED"
+
+        withdrawn = scenario.call("POST", first_path + "/withdraw")
+        assert withdrawn.status_code == 200
+        stale_page = client.get(
+            path,
+            params={**params, "offset": 1, "expected_conflict_token": token},
+            headers=headers,
+        )
+        assert stale_page.status_code == 409
+        assert stale_page.json()["error"]["code"] == "CONFLICTS_CHANGED"
+        stale_batch = {
+            **body,
+            "applications": [
+                {
+                    "application_id": item["application_id"],
+                    "version": item["version"],
+                    "approval_attempt_id": item["approval_attempt_id"],
+                }
+                for item in first.json()["items"] + second.json()["items"]
+            ],
+            "conflict_token": token,
+        }
+        rejected = client.post(
+            "/api/v1/repair-coordination/cancellations/op-stale",
+            json=stale_batch,
+            headers=headers,
+        )
+        assert rejected.status_code == 409
+        assert rejected.json()["error"]["code"] == "CONFLICTS_CHANGED"
+
+
+def test_repair_worker_visits_newer_operations_after_stuck_first_page(scenario):
+    app, client = repair_client(scenario)
+    with client:
+        with app.state.engine.begin() as connection:
+            connection.execute(
+                insert(repair_cancellations),
+                [
+                    {
+                        "operation_id": f"op-{number:03}",
+                        "payload_hash": "x" * 64,
+                        "ticket_id": "repair-1",
+                        "room_id": "room-1",
+                        "starts_at": scenario.now,
+                        "m3_restriction_id": "repair-1",
+                        "reason": "test",
+                        "actor_id": "technician-1",
+                        "status": "pending",
+                        "created_at": scenario.now,
+                    }
+                    for number in range(101)
+                ],
+            )
+        visited = []
+        app.state.repair_coordination.resume = visited.append
+        app.state.repair_coordination.sweep()
+        assert visited == [f"op-{number:03}" for number in range(101)]

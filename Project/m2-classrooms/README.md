@@ -110,6 +110,8 @@ The operation is idempotent for an identical payload and rejects changed
 payloads under the same ID. This local design needs Natalia/Ayman's final
 field and response review, Herman's authorization contract, and a decision
 on operation retention before an end-to-end M3 integration is claimed.
+The [7 December consumer-review proposal](docs/repair-coordination-consumer-review.md)
+documents page-token checks, current response fields, errors and open decisions.
 
 [Verification commands](tests/README.md) cover schema migration, workflow and optional
 live D/M1 acceptance. Select a room in the existing preview to inspect the catalogue ID

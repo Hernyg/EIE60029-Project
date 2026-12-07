@@ -267,10 +267,13 @@ def create_app(
         ends_at: AwareDatetime | None = None,
         limit: Annotated[int, Query(ge=1, le=100)] = 20,
         offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+        expected_conflict_token: str | None = None,
     ):
         if ends_at is not None and ends_at <= starts_at:
             raise Problem(422, "INVALID_REQUEST", "Invalid protected interval.")
-        return repair.conflicts(request, room_id, starts_at, ends_at, limit, offset)
+        return repair.conflicts(
+            request, room_id, starts_at, ends_at, limit, offset, expected_conflict_token
+        )
 
     @app.post("/api/v1/repair-coordination/cancellations/{operation_id}")
     def repair_cancel(
