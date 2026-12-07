@@ -162,11 +162,40 @@ def test_relay_posts_need_csrf_and_same_origin(owner, database_urls, clock, fake
         assert seen == []
 
 
+def test_relay_forwards_attendance_calls(owner, database_urls, clock, fake_m1):
+    """EIE-72: check-in, checkout and the administrators' room-code view go through D too."""
+    base_url, seen = fake_m1
+    with browser(owner, database_urls, clock, base_url) as client:
+        headers = login(client)
+        seen.clear()
+        base = "/api/v1/reservations"
+        assert (
+            client.post(f"{base}/bookings/bk-7/check-in", json={"code": "123456"}).status_code
+            == 403
+        )
+        check_in = client.post(
+            f"{base}/bookings/bk-7/check-in", headers=headers, json={"code": "123456"}
+        )
+        assert check_in.status_code == 200
+        assert (
+            client.post(f"{base}/bookings/bk-7/checkout", headers=headers, json={}).status_code
+            == 200
+        )
+        assert client.get(f"{base}/rooms/room-demo-101/check-in-code").status_code == 200
+    assert [(c["method"], c["path"]) for c in seen] == [
+        ("POST", "/bookings/bk-7/check-in"),
+        ("POST", "/bookings/bk-7/checkout"),
+        ("GET", "/rooms/room-demo-101/check-in-code"),
+    ]
+    assert seen[0]["body"] == '{"code":"123456"}'
+
+
 @pytest.mark.parametrize(
     "path,headers,status",
     [
         ("/api/v1/reservations/bookings/bad%20id", {}, 404),
         ("/api/v1/reservations/bookings", {"Idempotency-Key": "bad key!"}, 422),
+        ("/api/v1/reservations/rooms/bad%20room/check-in-code", {}, 404),
     ],
 )
 def test_relay_rejects_malformed_identifiers(

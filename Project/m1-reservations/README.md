@@ -49,11 +49,12 @@ The suite creates a disposable database and the `m1_owner`/`m1_app` roles if mis
 | --- | --- |
 | M1-R03 / M1-R12 rolling 480-minute allowance (`ALLOWANCE_EXCEEDED`) | Not implemented; only the two-active-booking limit is enforced |
 | M1-R04 teacher exemptions | Open policy (P-05); teachers currently follow student limits |
-| M1-R05 check-in with daily room code | Not implemented (`checked_in` state exists for restriction handling) |
-| M1-R06 checkout and early-checkout refunds | Not implemented |
-| M1-R07 reminders and no-show cancellation; M1-R11 bans | Not implemented |
+| M1-R05 check-in with daily room code | Done (EIE-72). The code's format and display owner are a proposal pending Herman (P-07) |
+| M1-R06 checkout | Checkout and automatic completion done (EIE-72). Returning unused time depends on the M1-R12 allowance |
+| M1-R07 no-show cancellation | Done (EIE-72): seat freed, one violation recorded, notification queued. T−15/T+10 reminders need D notification delivery |
+| M1-R11 bans | Not implemented; the violations it counts are now recorded |
 | M1-R08 rebooking a previous seat | History list only |
 | M1-R09 operations views and statistics | Not implemented |
 | Seat catalogue in D; notification delivery; `D_ADMIN` deactivation | Need D (Herman) |
-| HTML screens | Seat search, booking, own history and cancel at D's `/bookings` page (EIE-66). No check-in, operations or statistics screens yet |
-| M2 integration | M2 has no implementation; endpoints and `M2_APPROVAL` rules are ready |
+| HTML screens | Seat search, booking, own history, cancel, check-in and checkout at D's `/bookings` page; administrators see today's room codes there (EIE-66, EIE-72). No operations or statistics screens yet |
+| M2 integration | M2 is in progress (EIE-71); endpoints, `M2_APPROVAL` rules and `M2_REPAIR_CANCELLED` (PR 18) are ready |

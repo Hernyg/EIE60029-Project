@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-BookingStatus = Literal["upcoming", "checked_in", "completed", "cancelled"]
+BookingStatus = Literal["upcoming", "checked_in", "completed", "cancelled", "no_show"]
 OutletType = Literal["none", "fixed", "power_track"]
 
 
@@ -17,6 +17,16 @@ class BookingRequest(Strict):
     ends_at: AwareDatetime
 
 
+class CheckInRequest(Strict):
+    code: str = Field(min_length=1, max_length=16)
+
+
+class RoomCode(BaseModel):
+    room_id: str
+    date: str
+    code: str
+
+
 class Booking(BaseModel):
     id: str
     seat_id: str
@@ -25,6 +35,7 @@ class Booking(BaseModel):
     ends_at: datetime
     status: BookingStatus
     created_at: datetime
+    checked_in_at: datetime | None = None
     ended_at: datetime | None
     cancelled_at: datetime | None
     cancel_reason: Literal["user", "restriction"] | None

@@ -17,6 +17,30 @@ Authenticate with the D session: `Authorization: Bearer <D session token>`. M1 c
 
 Booking errors: `422` `INVALID_DURATION`, `INVALID_START_TIME`, `OUTSIDE_BOOKING_WINDOW`, `OUTSIDE_OPENING_HOURS`; `403` `DEPARTMENT_NOT_ALLOWED`, `DEPARTMENT_UNKNOWN`, `PERMISSION_DENIED`; `404` `SEAT_NOT_FOUND`; `409` `BOOKING_OVERLAP`, `ACTIVE_BOOKING_LIMIT`, `SEAT_RESTRICTED` (details list the restrictions), `SEAT_UNAVAILABLE`, `ROOM_UNAVAILABLE`, `CANCEL_WINDOW_CLOSED`, `INVALID_STATE`.
 
+## Attendance (EIE-72)
+
+Booking `status` values: `upcoming`, `checked_in`, `completed`, `cancelled`, `no_show`. Bookings also carry `checked_in_at`.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /bookings/{id}/check-in` | Body `{code}`, the room's code of the day. Allowed from 10 minutes before the start until 15 minutes after it (exclusive). A repeat returns the original check-in unchanged |
+| `POST /bookings/{id}/checkout` | Ends a checked-in booking now, rounded up to the minute (never after its end), and frees the seat. A repeat returns the same result |
+| `GET /rooms/{room_id}/check-in-code` | Administrators only: `{room_id, date, code}` for today, to show in the room |
+| `POST /maintenance/sweep` | Administrators only: runs the sweep now; it also runs every `M1_SWEEP_SECONDS` |
+
+- **Room code:** six digits per room per local day (Asia/Shanghai), derived from `M1_CHECK_IN_SECRET`. It changes at 00:00, and the previous day's code is rejected. Without a secret, check-in returns `503 CHECK_IN_UNAVAILABLE` (fail closed). Who displays the code, and in what format, is still open under P-07.
+- **Sweep:**
+  - An `upcoming` booking not checked in by T+15 becomes `no_show`, with `ended_at` = T+15. The seat is freed, one violation is recorded (`m1.violations`), and a `booking_no_show` notification is queued.
+  - A `checked_in` booking becomes `completed` at its end.
+  - The sweep works from stored state, so a missed run is processed later with the original T+15. Retries add nothing.
+  - Check-in and the sweep each use a conditional update, so exactly one of them wins.
+- **Errors:**
+  - `422` `INVALID_CHECK_IN_CODE`.
+  - `409` `CHECK_IN_NOT_OPEN` (details: `opens_at`), `CHECK_IN_CLOSED`, `NOT_CHECKED_IN` (checkout before check-in), `INVALID_STATE`.
+  - `403 PERMISSION_DENIED`; `404` `BOOKING_NOT_FOUND`, `ROOM_NOT_FOUND`; `503 CHECK_IN_UNAVAILABLE`.
+- **Timings:** `M1_CHECK_IN_OPENS_MINUTES` (10) and `M1_NO_SHOW_AFTER_MINUTES` (15) follow proposal P-06 and are pending team agreement.
+- **Not yet:** reminders (T−15, T+10), which need D's notification delivery; bans counting the recorded violations (M1-R11); the 480-minute allowance (M1-R12).
+
 ## M2 and M3 endpoints
 
 Service-to-service: `Authorization: Bearer <M2_M1_SERVICE_TOKEN | M3_M1_SERVICE_TOKEN>` and `X-Acting-User: <user ID>` on writes. Missing or unknown credential → `401`; writing another module's source → `403 SOURCE_NOT_PERMITTED`.

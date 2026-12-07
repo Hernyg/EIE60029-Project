@@ -129,6 +129,7 @@ def settings(database_urls):
         d_base_url="http://d.test",
         m2_service_token=M2_TOKEN,
         m3_service_token=M3_TOKEN,
+        check_in_secret="test-check-in-secret-" * 2,
     )
 
 

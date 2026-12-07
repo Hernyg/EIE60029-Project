@@ -87,5 +87,9 @@ dd { margin: 0; overflow-wrap: anywhere; }
 /* Seat bookings (uses the shared select, #notice and .badge rules above) */
 .search-card select, .controls select { margin-bottom: 0; }
 .search-card select { padding: 12px; }
+.check-in { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.check-in input { width: 8.5em; margin: 0; padding: 8px 10px; letter-spacing: 2px; }
+td .secondary + .secondary, td form + .secondary { margin-left: 6px; }
+.room-code { font-family: ui-monospace, Consolas, monospace; font-size: 22px; font-weight: 700; letter-spacing: 4px; }
 @media (max-width: 800px) { .search-card { grid-template-columns: 1fr 1fr; } .search-card .wide, .search-card button { grid-column: 1 / -1; } .list-heading { flex-wrap: wrap; } }
 @media (min-width: 801px) and (max-width: 1100px) { .search-card { grid-template-columns: repeat(3, 1fr); } .search-card .wide { grid-column: span 2; } }

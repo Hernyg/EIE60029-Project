@@ -21,6 +21,8 @@ M3_KEYS = (
     "M1_APP_PASSWORD",
     "M2_M1_SERVICE_TOKEN",
     "M3_M1_SERVICE_TOKEN",
+    # Derives M1's daily room check-in codes (EIE-72).
+    "M1_CHECK_IN_SECRET",
 )
 
 
