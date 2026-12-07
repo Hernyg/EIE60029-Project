@@ -30,6 +30,18 @@ def require_version(row, expected_version):
         raise Problem(409, "STALE_APPLICATION", "Reload the application before continuing.")
 
 
+def require_withdrawal_version(row, expected_version, actor_id):
+    # A persisted withdrawal intent advances the version once. The same applicant may
+    # replay that exact version after an uncertain M1 release without planning a new action.
+    if (
+        row["pending_action"] == "withdrawn"
+        and row["action_actor_id"] == actor_id
+        and expected_version == row["version"] - 1
+    ):
+        return
+    require_version(row, expected_version)
+
+
 class ScopedIdentity:
     def __init__(self, actor, policy, application):
         self.actor, self.policy, self.application = actor, policy, application
@@ -223,7 +235,7 @@ class Workflow:
                 raise conflict("The approval stage expired.")
             if self.policy.can_withdraw(actor, application) is not True:
                 raise ApplicationForbidden("Withdrawal was not authorized.")
-            require_version(repository.row, expected_version)
+            require_withdrawal_version(repository.row, expected_version, actor.id)
             if self.plan_terminal(repository, replace(application, status="withdrawn")):
                 return repository.row
         return self.finish_terminal(application_id, "withdrawn")

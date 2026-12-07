@@ -79,7 +79,24 @@ workdays without assuming that weekends are always closed. The working-hours
 calculator is **not connected to application creation or stage changes**. M2
 still uses its 24 elapsed-hour development default through
 `ElapsedHoursDeadline`. The authoritative Fudan calendar, daily working
-intervals, and final timeout rule require team approval before activation.
+intervals, and provider contract are required before activating the clarified
+working-hours rule.
+Herman has named D as the source of Fudan's official working-day calendar,
+including holidays and make-up days, and clarified 24 working hours per stage
+in Asia/Shanghai. The available D API and OpenAPI expose no calendar route.
+`WorkingCalendar.intervals_for(day)` is M2's fail-closed adapter boundary;
+no D URL, holiday list, weekday fallback or working-hours deployment setting
+has been invented. M2 needs Herman to publish:
+
+- A route and service authentication for authoritative calendar days or ranges,
+  with `Asia/Shanghai` dates, explicit working intervals (or an agreed
+  definition of hours counted on each working day), and an explicit closed-day
+  result distinct from missing data.
+- Coverage sufficient to calculate the entire 24-working-hour deadline,
+  including official holidays and make-up workdays; a source revision or
+  effective date and rules for calendar changes after a deadline is stored.
+- Failure, caching and retry semantics. An unavailable or incomplete answer
+  cannot be treated as an ordinary non-working day or as permission to expire.
 
 Application versions are already checked under a row lock for decisions, and
 earlier decisions remain in append-only application events. An edit endpoint,
@@ -89,6 +106,13 @@ explicit injected `RoomPolicy.can_withdraw` decision; the default policy fails
 closed. When an M1 release is uncertain, M2 retains
 `pending_action=withdrawn` and retries the source-specific release before
 recording withdrawal as complete. No new withdrawal window has been enabled.
+An applicant with the same authorized withdrawal intent may retry with the
+original `expected_version` after an uncertain M1 response; M2 does not create
+a second intent or audit event. M1's documented DELETE returns 204 and leaves
+a release tombstone even when its source key did not exist. This fences a late
+approval write and confirms either no hold or release of that attempt. A
+timeout, unknown GET result or unconfirmed DELETE keeps withdrawal pending.
+There is no edit endpoint; an unconfirmed M1 attempt therefore cannot be edited.
 
 ## Integration limits
 

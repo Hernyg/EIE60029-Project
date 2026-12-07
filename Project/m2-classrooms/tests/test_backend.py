@@ -279,6 +279,50 @@ def test_unknown_approval_reuses_attempt_and_rejection_fences_it(scenario):
     assert scenario.call("POST", path + "/approve", **decision).status_code == 409
 
 
+def test_withdrawal_replays_original_version_after_uncertain_m1_release(scenario):
+    path = scenario.advance_to_level_two()
+    scenario.lose_response = scenario.status_unavailable = True
+    approval = scenario.call("POST", path + "/approve", actor="campus", json={"stage": 2})
+    assert approval.status_code == 503
+    pending_approval = scenario.call("GET", path).json()
+    attempt = pending_approval["approval_attempt_id"]
+    assert scenario.restrictions[attempt]["status"] == "active"
+
+    scenario.lose_release = True
+    expected_version = pending_approval["version"]
+    body = {"expected_version": expected_version}
+    first = scenario.call("POST", path + "/withdraw", json=body)
+    assert first.status_code == 503
+    intent = scenario.call("GET", path).json()
+    assert intent["pending_action"] == "withdrawn"
+    assert intent["version"] == expected_version + 1
+    blocked = scenario.call("POST", path + "/approve", actor="campus", json={"stage": 2})
+    assert blocked.status_code == 409
+
+    scenario.status_unavailable = False
+    retried = scenario.call("POST", path + "/withdraw", json=body)
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["status"] == "withdrawn"
+    assert scenario.restrictions[attempt]["status"] == "released"
+    assert scenario.release_reasons == ["M2_WITHDRAWN", "M2_WITHDRAWN"]
+    actions = scenario.call("GET", path + "/events").json()["items"]
+    assert [event["action"] for event in actions].count("withdrawn_requested") == 1
+
+
+def test_withdrawal_fences_attempt_when_m1_confirmed_no_hold(scenario):
+    path = scenario.advance_to_level_two()
+    scenario.repair = True
+    refused = scenario.call("POST", path + "/approve", actor="campus", json={"stage": 2})
+    assert refused.status_code == 409
+    attempt = scenario.call("GET", path).json()["approval_attempt_id"]
+    assert attempt not in scenario.restrictions
+    withdrawn = scenario.call("POST", path + "/withdraw")
+    assert withdrawn.status_code == 200, withdrawn.text
+    assert withdrawn.json()["status"] == "withdrawn"
+    assert scenario.restrictions[attempt]["status"] == "released"
+    assert scenario.release_reasons == ["M2_WITHDRAWN"]
+
+
 def test_sweep_expires_pending_rows_at_the_deadline(scenario):
     path = scenario.advance_to_level_two()
     scenario.now += timedelta(hours=24)
