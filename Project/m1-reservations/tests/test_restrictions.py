@@ -255,6 +255,31 @@ def test_request_validation(api, client):
     assert missing_actor.status_code == 422
 
 
+def test_repair_cancellation_of_a_classroom_approval_keeps_the_room_protected(api, client, clock):
+    """EIE-48 M2-M3 coordination: M3 protects the room first, then M2 cancels its approved
+    classroom booking and releases its own record with a dedicated reason."""
+    clock.set(at(3, 10))
+    attempt = "app-0060-v1"  # one immutable record ID per M2 approval attempt
+    api.restrict("M2_APPROVAL", attempt, m2_body(at(3, 18), at(3, 20)), 201)
+    token = api.preview(ROOM, at(3, 10))["conflict_token"]
+    api.restrict("M3_REPAIR", "rp-0009", m3_body(at(3, 10), token), 201)
+
+    api.release("M2_APPROVAL", attempt, "M2_REPAIR_CANCELLED")
+
+    status = client.get(
+        f"/api/v1/restrictions/M2_APPROVAL/{attempt}", headers=service("M2_APPROVAL")
+    )
+    assert status.json()["status"] == "released"
+    assert status.json()["release_reason"] == "M2_REPAIR_CANCELLED"
+    evening = api.availability("student", ROOM, at(3, 18, 30), at(3, 19, 30))[SEATS[0]]
+    assert evening["reasons"] == [{"source": "M3_REPAIR", "record_id": "rp-0009"}]
+    # The released attempt ID can never come back; a later approval uses a new attempt ID.
+    again = api.restrict("M2_APPROVAL", attempt, m2_body(at(4, 18), at(4, 20)), 409)
+    assert error_code(again) == "ALREADY_RELEASED"
+    api.release("M3_REPAIR", "rp-0009", "M3_ACCEPTED")
+    api.restrict("M2_APPROVAL", "app-0060-v2", m2_body(at(4, 18), at(4, 20)), 201)
+
+
 def test_status_supports_m3_recovery(api, client, clock):
     clock.set(at(3, 10))
     token = api.preview(ROOM, at(3, 10))["conflict_token"]
