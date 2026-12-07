@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, or_, select
 
-from app.applications import ApplicationForbidden, ApplicationService
+from app.applications import ApplicationForbidden, ApplicationService, ClassroomApplication
 from app.errors import Problem
 from app.store import PENDING, Repository, applications, events, fetch, to_application
 
@@ -62,11 +62,22 @@ class ScopedIdentity:
         )
 
     def approval_levels(self, room_id):
+        if isinstance(self.application, ClassroomApplication):
+            stages = self.application.required_stages
+            if stages not in ([1], [1, 2]):
+                raise Problem(
+                    503, "APPROVAL_STAGES_UNAVAILABLE",
+                    "The application's approval stages have not been verified.",
+                )
+            if self.application.status == "pending_level_2" and stages != [1, 2]:
+                raise Problem(
+                    503, "APPROVAL_STAGES_UNAVAILABLE",
+                    "The application's approval stages are inconsistent.",
+                )
+            return len(stages)
         levels = self.policy.approval_levels(self.actor, room_id)
         if type(levels) is not int or levels not in (1, 2):
             raise Problem(503, "ROOM_POLICY_UNAVAILABLE", "Invalid room approval policy.")
-        if getattr(self.application, "status", None) == "pending_level_2" and levels != 2:
-            raise conflict("The room policy changed during approval.")
         return levels
 
 
@@ -166,7 +177,7 @@ class Workflow:
             final = service.is_final_approval(actor.id, application)
             if not final:
                 if repository.row["approval_attempt_id"]:
-                    raise conflict("The room policy changed during a final approval attempt.")
+                    raise conflict("The stored stages conflict with a final approval attempt.")
                 service.apply_approval(actor.id, application, final=False)
                 return repository.row
 
@@ -183,7 +194,7 @@ class Workflow:
             application = self.decision_application(repository, actor, stage)
             service = self.service(repository, actor, application)
             if not service.is_final_approval(actor.id, application):
-                raise conflict("The room policy changed during a final approval attempt.")
+                raise conflict("The stored stages conflict with a final approval attempt.")
             self.identity.check_room(token, application)
             deadline = repository.row["stage_deadline"]
             if self.clock() >= deadline:
@@ -211,6 +222,11 @@ class Workflow:
             raise conflict("The application is not awaiting a decision at this stage.")
         if row["pending_action"] is not None and row["pending_action"] != action:
             raise conflict("A terminal action is already in progress.")
+        if row["required_stages"] not in ([1], [1, 2]):
+            raise Problem(
+                503, "APPROVAL_STAGES_UNAVAILABLE",
+                "The application's approval stages have not been verified.",
+            )
         return to_application(row)
 
     def reject(self, actor, application_id, stage, reason, expected_version=None):

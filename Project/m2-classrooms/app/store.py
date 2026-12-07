@@ -1,6 +1,7 @@
 from dataclasses import fields
 
 from sqlalchemy import (
+    ARRAY,
     BigInteger,
     CheckConstraint,
     Column,
@@ -8,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     MetaData,
+    SmallInteger,
     String,
     Table,
     Text,
@@ -28,6 +30,7 @@ applications = Table(
     metadata,
     Column("application_id", String(32), primary_key=True),
     Column("version", BigInteger, nullable=False, server_default="1"),
+    Column("required_stages", ARRAY(SmallInteger), nullable=True),
     Column("applicant_id", String(64), nullable=False),
     Column("room_id", String(64), nullable=False),
     Column("starts_at", timestamp, nullable=False),
@@ -45,6 +48,11 @@ applications = Table(
     Column("action_reason", Text),
     CheckConstraint("ends_at > starts_at", name="valid_period"),
     CheckConstraint("length(btrim(purpose)) > 0", name="nonblank_purpose"),
+    CheckConstraint(
+        "required_stages IS NULL OR required_stages = ARRAY[1]::smallint[] "
+        "OR required_stages = ARRAY[1,2]::smallint[]",
+        name="valid_required_stages",
+    ),
     CheckConstraint(
         "status IN ('pending_level_1', 'pending_level_2', "
         "'approved', 'rejected', 'withdrawn', 'expired', 'repair_cancelled')",

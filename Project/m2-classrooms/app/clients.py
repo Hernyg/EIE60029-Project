@@ -19,7 +19,7 @@ class Actor(BaseModel):
 
 
 class RoomPolicy(Protocol):
-    """Local injection boundary for agreed, current D policy decisions."""
+    """D policy boundary: stages at submission, current authority at each decision."""
 
     def can_submit(self, actor: Actor, request: ApplicationRequest) -> bool: ...
     def can_decide(self, actor: Actor, room_id: str, stage: int) -> bool: ...

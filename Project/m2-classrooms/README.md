@@ -7,6 +7,10 @@ references in its own PostgreSQL schema. Pending applications hold no seats. Aft
 required stage is approved, M2 uses M1's atomic `reject` conflict mode to protect the room
 without displacing seat bookings.
 
+For new applications, M2 snapshots the verified required approval stages at submission
+(`[1]` or `[1, 2]`) and checks the approver's current room- or campus-scoped authority
+before each decision. The default D policy boundary remains unavailable and fails closed.
+
 ## Run locally
 
 Use Python 3.13, uv and a dedicated PostgreSQL database. From `Project/m2-classrooms`,
@@ -114,6 +118,16 @@ approval write and confirms either no hold or release of that attempt. A
 timeout, unknown GET result or unconfirmed DELETE keeps withdrawal pending.
 There is no edit endpoint; an unconfirmed M1 attempt therefore cannot be edited.
 
+Revision 0004 adds a nullable `required_stages` array with a constraint allowing only
+`[1]` or `[1, 2]` for known snapshots. It does not assign stages to pre-existing rows:
+their values remain `NULL` because their original room policies were not recorded.
+Approval and rejection of such rows return `503 APPROVAL_STAGES_UNAVAILABLE` after
+authorization and version checks. Existing expiry and authorized withdrawal remain
+available, including M1 release recovery. A verified migration or explicit review of
+historical records is needed before those rows can receive further decisions. M2 does
+not refresh a stored stage count when a room policy changes; any additional handling
+of pending applications after a policy change still needs team agreement.
+
 ## Integration limits
 
 - M2 checks for active repair protection through the public M1 preview and relies on M1's
@@ -196,9 +210,10 @@ recording a release intent and completing a transition each advance the applicat
 version. New audit events carry the resulting version. Earlier events retain their original
 timestamps and ordering without an inferred revision.
 
-The room picker preview reads D's catalogue and supplies the selected room ID. A
-production authenticated application form and its D browser bridge remain outstanding. Editable fields,
-eligible stages and approval restart behavior still require team agreement under EIE-52.
+The room picker preview reads D's catalogue and supplies the selected room ID. The
+teacher application form exists, but its production D browser bridge remains outstanding.
+Editable fields, eligible stages and approval restart behavior still require team agreement
+under EIE-52.
 
 
 ## Classroom application interface

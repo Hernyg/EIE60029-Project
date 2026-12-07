@@ -38,6 +38,7 @@ class Scenario:
         self.repair_starts_at = "2027-01-05T09:00:00+08:00"
         self.before_m1_write = None
         self.on_teacher_auth = None
+        self.required_levels = 2
 
     def request(self, request):
         token = request.headers["Authorization"].removeprefix("Bearer ")
@@ -109,7 +110,7 @@ class Scenario:
                 return httpx.Response(409, json={"error": {"code": "ROOM_UNDER_REPAIR"}})
             body = json.loads(request.content)
             assert body["on_booking_conflict"] == "reject"
-            assert request.headers["X-Acting-User"] == "campus"
+            assert request.headers["X-Acting-User"] in ("admin", "campus")
             state = self.restrictions.get(record, {})
             if state.get("status") == "released":
                 return httpx.Response(409, json={"error": {"code": "ALREADY_RELEASED"}})
@@ -149,7 +150,7 @@ class Scenario:
         return room_id == "room-1" and (actor.id, stage) in {("admin", 1), ("campus", 2)}
 
     def approval_levels(self, actor, room_id):
-        return 2
+        return self.required_levels
 
     def can_withdraw(self, actor, application):
         return actor.id == application.applicant_id
@@ -416,6 +417,76 @@ def test_same_stage_stale_decision_after_m1_attempt(scenario):
             .all()
         )
     assert versions == [1, 2, 3, 3, 4, 5]
+
+
+def test_submitted_two_stage_snapshot_survives_policy_change(scenario):
+    created = scenario.call("POST", json=scenario.application)
+    assert created.status_code == 201, created.text
+    application_id = created.json()["application_id"]
+    with scenario.app.state.engine.connect() as connection:
+        stages = connection.execute(
+            text("SELECT required_stages FROM m2.applications WHERE application_id = :id"),
+            {"id": application_id},
+        ).scalar_one()
+    assert stages == [1, 2]
+
+    scenario.required_levels = 1
+    path = "/" + application_id
+    first = scenario.call("POST", path + "/approve", actor="admin", json={"stage": 1})
+    assert first.status_code == 200, first.text
+    assert first.json()["status"] == "pending_level_2"
+    assert scenario.writes == []
+    final = scenario.call("POST", path + "/approve", actor="campus", json={"stage": 2})
+    assert final.status_code == 200, final.text
+    assert final.json()["status"] == "approved"
+
+
+def test_submitted_one_stage_snapshot_survives_policy_change(scenario):
+    scenario.required_levels = 1
+    created = scenario.call("POST", json=scenario.application)
+    assert created.status_code == 201, created.text
+    application_id = created.json()["application_id"]
+    with scenario.app.state.engine.connect() as connection:
+        stages = connection.execute(
+            text("SELECT required_stages FROM m2.applications WHERE application_id = :id"),
+            {"id": application_id},
+        ).scalar_one()
+    assert stages == [1]
+
+    scenario.required_levels = 2
+    approved = scenario.call(
+        "POST", "/" + application_id + "/approve", actor="admin", json={"stage": 1}
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "approved"
+    assert len(scenario.writes) == 1
+
+
+def test_unknown_historical_stages_block_decisions_without_disabling_expiry(scenario):
+    created = scenario.call("POST", json=scenario.application)
+    assert created.status_code == 201, created.text
+    application_id = created.json()["application_id"]
+    with scenario.app.state.engine.begin() as connection:
+        connection.execute(
+            text("UPDATE m2.applications SET required_stages = NULL WHERE application_id = :id"),
+            {"id": application_id},
+        )
+    path = "/" + application_id
+    for action, body in (
+        ("approve", {"stage": 1}),
+        ("reject", {"stage": 1, "reason": "Unavailable"}),
+    ):
+        response = scenario.call("POST", path + "/" + action, actor="admin", json=body)
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "APPROVAL_STAGES_UNAVAILABLE"
+    assert scenario.call("GET", path).json()["status"] == "pending_level_1"
+    assert scenario.writes == []
+    assert [item["action"] for item in scenario.call("GET", path + "/events").json()["items"]] == [
+        "submitted"
+    ]
+    scenario.now += timedelta(hours=24)
+    scenario.app.state.workflow.sweep()
+    assert scenario.call("GET", path).json()["status"] == "expired"
 
 
 def test_lost_release_response_is_confirmed_by_m1_status(scenario):
