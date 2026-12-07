@@ -32,15 +32,16 @@ export function applicationPayload(form) {
   const startsAt = new Date(startInput);
   const endsAt = new Date(endInput);
 
-  if (!roomId) throw new Error("Choose a classroom.");
+  const invalid = (field, message) => Object.assign(new Error(message), { field });
+  if (!roomId) throw invalid("room_id", "Choose a classroom.");
   if (!startInput || Number.isNaN(startsAt.getTime())) {
-    throw new Error("Enter a valid start date and time.");
+    throw invalid("starts_at", "Enter a valid start date and time.");
   }
   if (!endInput || Number.isNaN(endsAt.getTime())) {
-    throw new Error("Enter a valid end date and time.");
+    throw invalid("ends_at", "Enter a valid end date and time.");
   }
-  if (endsAt <= startsAt) throw new Error("End time must be after start time.");
-  if (!purpose) throw new Error("Describe the purpose of the booking.");
+  if (endsAt <= startsAt) throw invalid("ends_at", "End time must be after start time.");
+  if (!purpose) throw invalid("purpose", "Describe the purpose of the booking.");
 
   return {
     room_id: roomId,
@@ -85,7 +86,15 @@ export function applicationClient(request) {
           ? "The room is unavailable for the selected time."
           : "The application changed or the room is unavailable. Refresh and try again.");
     }
-    if (response.status === 422) throw new Error("Check the room, time period, and purpose.");
+    if (response.status === 422) {
+      if (code === "OUTSIDE_OPENING_HOURS") {
+        throw new Error("The classroom is closed during the requested time.");
+      }
+      if (code === "ROOM_UNAVAILABLE") {
+        throw new Error("This room is unavailable for whole-room applications.");
+      }
+      throw new Error("Check the room, time period, and purpose.");
+    }
     if (response.status === 503 && code === "ROOM_POLICY_UNAVAILABLE") {
       throw new Error("Classroom application permissions cannot be verified right now.");
     }
@@ -153,6 +162,8 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
   let offset = 0;
   let total = 0;
   let busy = false;
+  let refreshQueued = false;
+  let selectedDetail = 0;
 
   const roomPicker = mountRoomPicker(
     root.querySelector("#room-picker"),
@@ -165,16 +176,25 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
   function showError(target, error) {
     target.textContent = error.message;
     target.hidden = false;
+    target.dataset.state = "error";
+    target.classList.add("error-text");
   }
 
-  async function loadList() {
-    if (!client || busy) return;
+  async function loadList(reset = false) {
+    if (!client) return;
+    if (busy) {
+      if (reset) refreshQueued = true;
+      return;
+    }
+    if (reset) offset = 0;
+    const pageOffset = offset;
     busy = true;
     more.disabled = true;
+    listNotice.classList.remove("error-text");
     listNotice.textContent = "Loading your applications…";
     try {
-      const page = await client.list(offset);
-      if (offset === 0) list.replaceChildren();
+      const page = await client.list(pageOffset);
+      if (pageOffset === 0) list.replaceChildren();
       for (const application of page.items) {
         const row = document.createElement("li");
         const button = document.createElement("button");
@@ -196,24 +216,33 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
         row.append(button);
         list.append(row);
       }
-      offset += page.items.length;
+      offset = pageOffset + page.items.length;
       total = page.total;
+      more.textContent = "Load more";
       more.hidden = offset >= total || page.items.length === 0;
       listNotice.textContent = total === 0
         ? "You have no classroom applications yet."
         : `Showing ${offset} of ${total} applications.`;
     } catch (error) {
       showError(listNotice, error);
+      more.textContent = "Retry loading applications";
+      more.hidden = false;
     } finally {
       busy = false;
       more.disabled = false;
+      if (refreshQueued) {
+        refreshQueued = false;
+        await loadList(true);
+      }
     }
   }
 
   async function showDetail(id) {
+    const currentDetail = ++selectedDetail;
     detail.replaceChildren(paragraph(document, "Loading application details…"));
     try {
       const application = await client.detail(id);
+      if (currentDetail !== selectedDetail) return;
       const heading = document.createElement("h3");
       heading.textContent = application.room_id;
       const status = paragraph(
@@ -227,6 +256,10 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
       );
       const purpose = paragraph(document, application.purpose);
       detail.replaceChildren(heading, status, period, purpose);
+      detail.append(paragraph(document, `Application ID: ${application.application_id}`));
+      if (application.stage_deadline) {
+        detail.append(paragraph(document, `Current approval deadline: ${formatTime(application.stage_deadline)}`));
+      }
       if (application.rejection_reason) {
         detail.append(paragraph(document, `Reason: ${application.rejection_reason}`));
       }
@@ -251,18 +284,26 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
       let eventOffset = 0;
       async function loadHistory() {
         historyMore.disabled = true;
+        historyStatus.classList.remove("error-text");
+        historyStatus.textContent = "Loading decision history…";
         try {
           const page = await client.events(id, eventOffset);
+          if (currentDetail !== selectedDetail) return;
           for (const event of page.items) {
             const item = document.createElement("li");
             item.textContent = `${formatTime(event.at)} · ${event.action.replaceAll("_", " ")}${event.reason ? ` · ${event.reason}` : ""}`;
             history.append(item);
           }
           eventOffset += page.items.length;
+          historyMore.textContent = "Load more history";
           historyMore.hidden = eventOffset >= page.total || page.items.length === 0;
           historyStatus.textContent = page.total === 0 ? "No decisions recorded yet." : "";
         } catch (error) {
-          showError(historyStatus, error);
+          if (currentDetail === selectedDetail) {
+            showError(historyStatus, error);
+            historyMore.textContent = "Retry history";
+            historyMore.hidden = false;
+          }
         } finally {
           historyMore.disabled = false;
         }
@@ -270,7 +311,13 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
       historyMore.addEventListener("click", loadHistory);
       await loadHistory();
     } catch (error) {
-      detail.replaceChildren(paragraph(document, error.message, "error-text"));
+      if (currentDetail !== selectedDetail) return;
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "secondary";
+      retry.textContent = "Retry details";
+      retry.addEventListener("click", () => showDetail(id));
+      detail.replaceChildren(paragraph(document, error.message, "error-text"), retry);
     }
   }
 
@@ -282,7 +329,9 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
     try {
       payload = applicationPayload(form);
     } catch (error) {
-      return showError(notice, error);
+      showError(notice, error);
+      form.elements.namedItem(error.field)?.focus();
+      return;
     }
     submit.disabled = true;
     try {
@@ -290,8 +339,9 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
       form.reset();
       notice.textContent = "Application submitted. It is awaiting approval.";
       notice.hidden = false;
-      offset = 0;
-      await loadList();
+      notice.dataset.state = "success";
+      notice.classList.remove("error-text");
+      await loadList(true);
       await showDetail(created.application_id);
     } catch (error) {
       showError(notice, error);
@@ -300,7 +350,7 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
     }
   });
 
-  more.addEventListener("click", loadList);
+  more.addEventListener("click", () => loadList());
   if (!client) {
     notice.textContent = "Application submission requires the campus authentication integration.";
     notice.hidden = false;
@@ -308,5 +358,5 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
   } else {
     loadList();
   }
-  return { roomPicker, refresh: () => { offset = 0; return loadList(); } };
+  return { roomPicker, refresh: () => loadList(true) };
 }

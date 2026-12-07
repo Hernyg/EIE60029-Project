@@ -85,3 +85,15 @@ test("shows only active rooms offering whole-room booking", async () => {
   await ready;
   assert.deepEqual(select.children.map((option) => option.value), ["", "classroom"]);
 });
+
+test("explains that later catalogue pages may contain classroom choices", async () => {
+  const root = element();
+  const { select, ready } = mountRoomPicker(root, async () => response({
+    items: [{ ...room("seat-only", "201"), booking_modes: ["seat"] }],
+    total: 2,
+  }));
+  await ready;
+  assert.equal(select.disabled, true);
+  assert.match(root.children[1].textContent, /Load more rooms/);
+  assert.equal(root.children[2].hidden, false);
+});

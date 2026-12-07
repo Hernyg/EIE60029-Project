@@ -48,3 +48,15 @@ test("reports authorization denial and stale versions", async () => {
   }));
   await assert.rejects(stale.detail("app-1"), /changed/);
 });
+
+test("explains room-specific validation failures from M2", async () => {
+  for (const [code, message] of [
+    ["OUTSIDE_OPENING_HOURS", /closed during the requested time/],
+    ["ROOM_UNAVAILABLE", /unavailable for whole-room applications/],
+  ]) {
+    const client = applicationClient(async () => ({
+      ok: false, status: 422, json: async () => ({ error: { code } }),
+    }));
+    await assert.rejects(client.create({}), message);
+  }
+});

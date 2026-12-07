@@ -65,7 +65,10 @@ export function mountRoomPicker(container, request = globalThis.fetch.bind(globa
       offset += items.length;
       select.disabled = roomIds.size === 0;
       status.textContent = select.disabled
-        ? "No available whole-room choices in the catalogue." : "";
+        ? offset < total
+          ? "No whole-room choices on this page. Load more rooms."
+          : "No available whole-room choices in the catalogue."
+        : "";
       more.textContent = "Load more rooms";
       more.hidden = items.length === 0 || offset >= total;
     } catch {

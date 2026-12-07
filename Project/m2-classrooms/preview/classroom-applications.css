@@ -7,6 +7,7 @@
 .classroom-page .time-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
 .classroom-page .time-hint { margin: -8px 0 24px; color: #637166; font-size: 13px; }
 .classroom-page #application-notice:not([hidden]) { display: block; padding: 14px 16px; margin: 0 0 20px; background: #fff2ec; border: 1px solid #e5c5bc; color: #7b3428; border-radius: 6px; }
+.classroom-page #application-notice[data-state="success"]:not([hidden]) { background: #e9f4ea; border-color: #abd0ad; color: #245038; }
 .classroom-page #room-picker [role="status"]:not(:empty) { margin: -10px 0 20px; color: #637166; }
 .classroom-page #room-picker button { margin: 0 0 18px; }
 .classroom-page .application-list { list-style: none; padding: 0; margin: 18px 0; display: grid; gap: 10px; }

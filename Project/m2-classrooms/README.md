@@ -196,8 +196,8 @@ recording a release intent and completing a transition each advance the applicat
 version. New audit events carry the resulting version. Earlier events retain their original
 timestamps and ordering without an inferred revision.
 
-The room picker preview reads D's catalogue and supplies the selected room ID. An
-authenticated application form and its D browser bridge remain outstanding. Editable fields,
+The room picker preview reads D's catalogue and supplies the selected room ID. A
+production authenticated application form and its D browser bridge remain outstanding. Editable fields,
 eligible stages and approval restart behavior still require team agreement under EIE-52.
 
 
@@ -208,6 +208,19 @@ existing plain HTML, CSS and JavaScript stack and the M2 room picker. It shows t
 application form, overview, details and decision history. Only active rooms offering
 `whole_room` booking appear in the picker. The form validates the selected room,
 start/end times and purpose before making a request.
+
+For a complete **synthetic teacher preview**, run `python3 -m http.server 8765`
+from `Project/m2-classrooms` and open
+`http://127.0.0.1:8765/preview/classroom-applications-demo.html`. It injects
+sample catalogue, application and history responses; no D or M2 service or
+credential is used. Reviewers can select a room, load the next room page,
+submit a request, open details, and load the next overview and history pages.
+The preview also supports `?scenario=empty`, `denied`, `service`,
+`detail-service`, `history-service`, `conflict`, `closed`, `rooms-empty`, and
+`rooms-denied` to reproduce empty, authorization, retry, conflict, closed-room
+and catalogue states. Use `?scenario=race` to
+check rapid detail selection. These scenarios simulate API responses and do
+not verify production authentication, persistence or M1 restrictions.
 
 To view the preview on D's authenticated origin, start D using its local setup guide.
 From `Project/`, copy the M2 assets into the local D container:
@@ -233,6 +246,8 @@ create, list, detail and events endpoints. `roomRequest` calls D's room catalogu
 An approved D same-origin proxy can supply these functions after its contract exists.
 The controller handles 401, 403, 409, stale-version, 422 and 503 responses. It does
 not expose withdrawal or editing controls while their lifecycle policy is under review.
+It offers retry controls after failed overview, detail or history requests and
+shows room-specific validation messages when M2 supplies them.
 Run `node --test tests/room-picker.test.mjs tests/classroom-applications.test.mjs`
 to check the picker and API request handling.
 
@@ -252,10 +267,11 @@ room-scoped permission. After a decision, the dashboard reloads the queue and
 attempts to refresh details; an approver may lose read access when the
 application leaves their stage, so the decision response remains visible.
 
-For a data-only local preview, run `python3 -m http.server 8765` from this
-module and open `http://127.0.0.1:8765/preview/approver-dashboard.html`.
+For a data-only local preview, use the same local server and open
+`http://127.0.0.1:8765/preview/approver-dashboard.html`.
 The preview injects synthetic applications and simulated API responses. It
-uses no campus credentials and makes no live M2 or D requests. The reusable
+supports queue selection, stage 1 and stage 2 approval, and rejection with a
+reason. It uses no campus credentials and makes no live M2 or D requests. The reusable
 `mountApproverDashboard(root, { request, roomRequest })` accepts authenticated
 request functions once D provides its browser-to-M2 bridge. Without `request`,
 the queue and decision controls are disabled. D's current browser contract
