@@ -402,9 +402,10 @@ class TestRepairAuthorizer:
     __test__ = False
 
     def authorize(self, request, *, ticket_id, room_id):
-        if request.headers.get("X-Test-Repair-Actor") != "technician-1":
+        actor = request.headers.get("X-Test-Repair-Actor")
+        if actor not in ("technician-1", "technician-2"):
             raise Problem(403, "FORBIDDEN", "Repair coordination denied.")
-        return "technician-1"
+        return actor
 
 
 def repair_client(scenario, *, release_supported=True):
@@ -483,14 +484,31 @@ def test_repair_cancellation_fails_closed_and_releases_only_m2(scenario):
         assert result.status_code == 200, result.text
         assert result.json()["status"] == "confirmed"
         assert result.json()["items"][0]["status"] == "confirmed"
+        with app.state.engine.connect() as connection:
+            confirmed_at = connection.execute(text(
+                "SELECT confirmed_at FROM m2.repair_cancellations "
+                "WHERE operation_id = 'op-1'"
+            )).scalar_one()
         assert scenario.call("GET", path).json()["status"] == "repair_cancelled"
         assert scenario.release_reasons == ["M2_REPAIR_CANCELLED"]
         assert client.get(
             "/api/v1/repair-coordination/cancellations/op-1", headers=headers
         ).json() == result.json()
+        scenario.now += timedelta(hours=1)
         assert client.post(
             "/api/v1/repair-coordination/cancellations/op-1", json=body, headers=headers
         ).json() == result.json()
+        with app.state.engine.connect() as connection:
+            assert connection.execute(text(
+                "SELECT confirmed_at FROM m2.repair_cancellations "
+                "WHERE operation_id = 'op-1'"
+            )).scalar_one() == confirmed_at
+        other_actor = {"X-Test-Repair-Actor": "technician-2"}
+        assert client.post(
+            "/api/v1/repair-coordination/cancellations/op-1",
+            json={**body, "reason": "Different reason"},
+            headers=other_actor,
+        ).status_code == 404
         assert scenario.release_reasons == ["M2_REPAIR_CANCELLED"]
         with app.state.engine.connect() as connection:
             actions = connection.execute(text(

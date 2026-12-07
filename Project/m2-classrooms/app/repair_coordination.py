@@ -205,13 +205,13 @@ class RepairCoordination:
                 ).with_for_update()
             ).mappings().one_or_none()
             if existing is not None:
-                if existing["payload_hash"] != payload_hash:
-                    raise coordination_error(
-                        "OPERATION_MISMATCH", "This operation ID has another request."
-                    )
                 if existing["actor_id"] != actor_id:
                     raise coordination_error(
                         "OPERATION_NOT_FOUND", "Operation not found.", 404
+                    )
+                if existing["payload_hash"] != payload_hash:
+                    raise coordination_error(
+                        "OPERATION_MISMATCH", "This operation ID has another request."
                     )
             else:
                 rows, preview, token = self.snapshot(
@@ -320,7 +320,10 @@ class RepairCoordination:
             if remaining == 0:
                 connection.execute(
                     update(repair_cancellations)
-                    .where(repair_cancellations.c.operation_id == operation_id)
+                    .where(
+                        repair_cancellations.c.operation_id == operation_id,
+                        repair_cancellations.c.status == "pending",
+                    )
                     .values(status="confirmed", confirmed_at=self.workflow.clock())
                 )
         return self.result(operation_id)

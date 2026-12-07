@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applicationClient } from "../app/classroom-applications.js";
+import { applicationClient, applicationStatusLabel } from "../app/classroom-applications.js";
+
+test("shows pending terminal operations and repair cancellations accurately", () => {
+  assert.equal(
+    applicationStatusLabel({ status: "approved", pending_action: "repair_cancelled" }),
+    "Repair cancellation pending",
+  );
+  assert.equal(
+    applicationStatusLabel({ status: "repair_cancelled", pending_action: null }),
+    "Cancelled for repair",
+  );
+});
 
 test("creates through M2 and loads the current user's overview and history", async () => {
   const calls = [];

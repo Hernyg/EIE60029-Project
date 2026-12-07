@@ -7,7 +7,21 @@ const statusLabels = {
   rejected: "Rejected",
   withdrawn: "Withdrawn",
   expired: "Expired",
+  repair_cancelled: "Cancelled for repair",
 };
+
+export function applicationStatusLabel(application) {
+  if (application.pending_action) {
+    const pending = {
+      rejected: "Rejection pending",
+      withdrawn: "Withdrawal pending",
+      expired: "Expiration pending",
+      repair_cancelled: "Repair cancellation pending",
+    };
+    return pending[application.pending_action] || "Status update pending";
+  }
+  return statusLabels[application.status] || application.status.replaceAll("_", " ");
+}
 
 export function applicationPayload(form) {
   const values = new FormData(form);
@@ -147,7 +161,7 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
         );
         const state = paragraph(
           document,
-          statusLabels[application.status] || application.status.replaceAll("_", " "),
+          applicationStatusLabel(application),
           "application-status",
         );
         button.append(room, period, state);
@@ -177,7 +191,7 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
       heading.textContent = application.room_id;
       const status = paragraph(
         document,
-        statusLabels[application.status] || application.status.replaceAll("_", " "),
+        applicationStatusLabel(application),
         "application-status",
       );
       const period = paragraph(
