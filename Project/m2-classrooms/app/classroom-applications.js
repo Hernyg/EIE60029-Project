@@ -70,12 +70,17 @@ export function applicationClient(request) {
     const code = body?.error?.code;
     if (response.status === 401) throw new Error("Your session has ended. Sign in again.");
     if (response.status === 403) throw new Error("Your account is not authorized for this action.");
+    if (response.status === 404) {
+      throw new Error("This application is no longer available to you. Refresh the queue.");
+    }
     if (response.status === 409 && code === "STALE_APPLICATION") {
       throw new Error("This application changed. Refresh its details before continuing.");
     }
     if (response.status === 409) {
       throw new Error(code === "ROOM_UNDER_REPAIR"
         ? "This room is under repair for the selected time."
+        : code === "INVALID_TRANSITION"
+          ? "This application is no longer awaiting that decision. Refresh its details."
         : code === "BOOKING_CONFLICT" || code === "ROOM_ALREADY_RESERVED"
           ? "The room is unavailable for the selected time."
           : "The application changed or the room is unavailable. Refresh and try again.");
@@ -83,6 +88,9 @@ export function applicationClient(request) {
     if (response.status === 422) throw new Error("Check the room, time period, and purpose.");
     if (response.status === 503 && code === "ROOM_POLICY_UNAVAILABLE") {
       throw new Error("Classroom application permissions cannot be verified right now.");
+    }
+    if (response.status === 503 && code === "M1_UNAVAILABLE") {
+      throw new Error("The room hold could not be confirmed. Refresh the application before retrying.");
     }
     throw new Error("The request could not be completed. Try again.");
   }
@@ -97,6 +105,25 @@ export function applicationClient(request) {
     detail: (id) => read(`/api/v1/applications/${encodeURIComponent(id)}`),
     events: (id, offset) => read(
       `/api/v1/applications/${encodeURIComponent(id)}/events?limit=20&offset=${offset}`
+    ),
+    queue: (roomId, stage, offset) => read(
+      `/api/v1/applications?${new URLSearchParams({
+        room_id: roomId, stage: String(stage), limit: "20", offset: String(offset),
+      })}`
+    ),
+    approve: (id, stage, expectedVersion) => read(
+      `/api/v1/applications/${encodeURIComponent(id)}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stage, expected_version: expectedVersion }),
+      }
+    ),
+    reject: (id, stage, expectedVersion, reason) => read(
+      `/api/v1/applications/${encodeURIComponent(id)}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stage, expected_version: expectedVersion, reason }),
+      }
     ),
   };
 }

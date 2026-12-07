@@ -104,8 +104,14 @@ class Workflow:
     def history(self, actor, application_id, limit, offset):
         with self.engine.connect() as connection:
             application = fetch(connection, application_id)
-            if application is None or application["applicant_id"] != actor.id:
+            if application is None:
                 raise not_found()
+            if application["applicant_id"] != actor.id:
+                status = application["status"]
+                if status not in PENDING or not self.policy.can_decide(
+                    actor, application["room_id"], PENDING.index(status) + 1
+                ):
+                    raise not_found()
             scope = events.c.application_id == application_id
             items = (
                 connection.execute(
@@ -123,8 +129,10 @@ class Workflow:
         else:
             if self.policy.can_decide(actor, room_id, stage) is not True:
                 raise ApplicationForbidden("The room's approval queue is unavailable to this user.")
-            visible = (applications.c.room_id == room_id) & (
-                applications.c.status == PENDING[stage - 1]
+            visible = (
+                (applications.c.room_id == room_id)
+                & (applications.c.status == PENDING[stage - 1])
+                & (applications.c.applicant_id != actor.id)
             )
         with self.engine.connect() as connection:
             items = (

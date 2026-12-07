@@ -49,9 +49,9 @@ RFC 3339 start/end values with offsets.
 | Method and path | Request and behavior |
 | --- | --- |
 | `POST /api/v1/applications` | `room_id`, `starts_at`, `ends_at`, `purpose`. Create at level 1. |
-| `GET /api/v1/applications` | List own applications. `room_id` and `stage` together select an authorized approval queue. Supports `limit` and `offset`. |
+| `GET /api/v1/applications` | List own applications. `room_id` and `stage` together select an authorized approval queue, excluding the applicant's own submissions. Supports `limit` and `offset`. |
 | `GET /api/v1/applications/{id}` | Read your own application or one awaiting your scoped decision. |
-| `GET /api/v1/applications/{id}/events` | Applicant-only, paginated decision and operation history. |
+| `GET /api/v1/applications/{id}/events` | Paginated history for the applicant or a current, room-scoped approver of its pending stage. |
 | `POST /api/v1/applications/{id}/approve` | JSON with the expected `stage` (1 or 2). Final approval requires confirmation of the M1 restriction. |
 | `POST /api/v1/applications/{id}/reject` | JSON with expected `stage` and a nonblank `reason`. |
 | `POST /api/v1/applications/{id}/withdraw` | Applicant-only request. The current policy provider must explicitly permit it. |
@@ -235,3 +235,33 @@ The controller handles 401, 403, 409, stale-version, 422 and 503 responses. It d
 not expose withdrawal or editing controls while their lifecycle policy is under review.
 Run `node --test tests/room-picker.test.mjs tests/classroom-applications.test.mjs`
 to check the picker and API request handling.
+
+## Approver interface
+
+The [approver dashboard](preview/approver-dashboard.html) uses the same plain
+HTML/CSS/JavaScript components and M2 client. It selects a catalogue room and
+approval stage, loads the M2 room/stage queue, and shows applicant, period,
+purpose, status, deadline and decision history. Approval and rejection submit
+the displayed `version` as `expected_version`; rejection requires a reason.
+The queue response is the server's current permission check for that room and
+stage. The dashboard shows decision controls only for a detail retrieved from
+that queue while it is still pending and before its deadline. M2 independently
+rechecks authorization and application state on every decision. An applicant's
+own application is excluded from the approver queue even if the actor has a
+room-scoped permission. After a decision, the dashboard reloads the queue and
+attempts to refresh details; an approver may lose read access when the
+application leaves their stage, so the decision response remains visible.
+
+For a data-only local preview, run `python3 -m http.server 8765` from this
+module and open `http://127.0.0.1:8765/preview/approver-dashboard.html`.
+The preview injects synthetic applications and simulated API responses. It
+uses no campus credentials and makes no live M2 or D requests. The reusable
+`mountApproverDashboard(root, { request, roomRequest })` accepts authenticated
+request functions once D provides its browser-to-M2 bridge. Without `request`,
+the queue and decision controls are disabled. D's current browser contract
+has no M2 proxy, and M2's default room-policy provider returns 503 until D's
+room approval policy and scoped assignments can be verified. The dashboard
+does not infer authority from browser roles or expose a service token.
+
+Run `node --test tests/room-picker.test.mjs tests/classroom-applications.test.mjs tests/approver-dashboard.test.mjs`
+to check the frontend request and gating behavior.

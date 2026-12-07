@@ -442,6 +442,32 @@ def test_applicant_reads_decision_history_without_exposing_it_to_others(scenario
     assert scenario.call("GET", path + "/events", actor="admin").status_code == 404
 
 
+def test_current_scoped_approver_reads_history(scenario):
+    path = scenario.advance_to_level_two()
+    application_id = path.removeprefix("/")
+    queue = scenario.call("GET", actor="campus", params={"room_id": "room-1", "stage": 2})
+    assert queue.status_code == 200
+    assert [item["application_id"] for item in queue.json()["items"]] == [application_id]
+    history = scenario.call("GET", path + "/events", actor="campus")
+    assert history.status_code == 200
+    assert [entry["action"] for entry in history.json()["items"]] == [
+        "submitted", "approved_level_1"
+    ]
+    assert scenario.call("GET", path + "/events", actor="admin").status_code == 404
+
+
+def test_approval_queue_excludes_own_application_even_with_room_permission(scenario):
+    created = scenario.call("POST", json=scenario.application)
+    assert created.status_code == 201
+    scenario.can_decide = lambda actor, room_id, stage: (
+        actor.id == "teacher" and room_id == "room-1" and stage == 1
+    )
+    queue = scenario.call("GET", actor="teacher", params={"room_id": "room-1", "stage": 1})
+    assert queue.status_code == 200
+    assert queue.json()["items"] == []
+    assert queue.json()["total"] == 0
+
+
 class TestRepairAuthorizer:
     __test__ = False
 
