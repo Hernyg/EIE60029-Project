@@ -26,7 +26,8 @@ from app.store import (
 
 SOURCES = ("M2_APPROVAL", "M3_REPAIR")
 RELEASE_REASONS = {
-    "M2_APPROVAL": {"M2_REJECTED", "M2_TIMEOUT", "M2_WITHDRAWN"},
+    # M2_REPAIR_CANCELLED: M2 cancelled an approved classroom booking for a repair (EIE-48).
+    "M2_APPROVAL": {"M2_REJECTED", "M2_TIMEOUT", "M2_WITHDRAWN", "M2_REPAIR_CANCELLED"},
     "M3_REPAIR": {"M3_ACCEPTED", "M3_AUTO_ACCEPTED", "M3_CANCELLED"},
 }
 
