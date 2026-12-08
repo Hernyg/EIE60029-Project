@@ -1,4 +1,5 @@
 from dataclasses import fields
+from datetime import datetime
 
 from sqlalchemy import (
     ARRAY,
@@ -19,7 +20,8 @@ from sqlalchemy import (
 )
 
 from app.applications import ClassroomApplication
-from app.deadlines import CURRENT_STAGE_DEADLINE
+from app.deadlines import DEVELOPMENT_STAGE_DEADLINE, DeadlineCalculator
+from app.errors import Problem
 
 metadata = MetaData(schema="m2")
 timestamp = DateTime(timezone=True)
@@ -104,8 +106,33 @@ def to_application(row):
 
 
 class Repository:
-    def __init__(self, connection, now, actor_id, row=None):
+    def __init__(
+        self,
+        connection,
+        now,
+        actor_id,
+        row=None,
+        *,
+        deadline_calculator: DeadlineCalculator = DEVELOPMENT_STAGE_DEADLINE,
+    ):
         self.connection, self.now, self.actor_id, self.row = connection, now, actor_id, row
+        self.deadline_calculator = deadline_calculator
+
+    def stage_deadline(self):
+        try:
+            deadline = self.deadline_calculator.deadline_for_stage(self.now)
+        except Exception as error:
+            # A provider failure must never advance a stage or persist a guessed deadline.
+            raise Problem(
+                503, "DEADLINE_UNAVAILABLE", "Approval deadline is unavailable."
+            ) from error
+        if (
+            not isinstance(deadline, datetime)
+            or deadline.utcoffset() is None
+            or deadline <= self.now
+        ):
+            raise Problem(503, "DEADLINE_UNAVAILABLE", "Approval deadline is unavailable.")
+        return deadline
 
     def save(self, application):
         if self.row is None:
@@ -116,7 +143,7 @@ class Repository:
                         **vars(application),
                         created_at=self.now,
                         updated_at=self.now,
-                        stage_deadline=CURRENT_STAGE_DEADLINE.deadline_for_stage(self.now),
+                        stage_deadline=self.stage_deadline(),
                     )
                     .returning(applications)
                 )
@@ -127,10 +154,7 @@ class Repository:
             return
 
         previous = self.row["status"]
-        deadline = (
-            CURRENT_STAGE_DEADLINE.deadline_for_stage(self.now)
-            if application.status in PENDING else None
-        )
+        deadline = self.stage_deadline() if application.status in PENDING else None
         self.change(
             status=application.status,
             rejection_reason=application.rejection_reason,
@@ -177,7 +201,6 @@ def fetch(connection, application_id, *, lock=False):
     return connection.execute(query.with_for_update() if lock else query).mappings().one_or_none()
 
 
-
 repair_cancellations = Table(
     "repair_cancellations",
     metadata,
@@ -200,12 +223,16 @@ repair_cancellation_items = Table(
     "repair_cancellation_items",
     metadata,
     Column(
-        "operation_id", String(64),
-        ForeignKey("m2.repair_cancellations.operation_id"), primary_key=True,
+        "operation_id",
+        String(64),
+        ForeignKey("m2.repair_cancellations.operation_id"),
+        primary_key=True,
     ),
     Column(
-        "application_id", String(32),
-        ForeignKey("m2.applications.application_id"), primary_key=True,
+        "application_id",
+        String(32),
+        ForeignKey("m2.applications.application_id"),
+        primary_key=True,
     ),
     Column("expected_version", BigInteger, nullable=False),
     Column("approval_attempt_id", String(32), nullable=False),

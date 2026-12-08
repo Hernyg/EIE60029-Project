@@ -1,4 +1,4 @@
-"""Deadline calculators. Working-calendar support is not wired into the M2 workflow."""
+"""Deadline calculators. An authoritative working calendar is not configured by default."""
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
@@ -75,4 +75,5 @@ class WorkingHoursDeadline:
         raise CalendarUnavailable("Working calendar did not cover the requested duration.")
 
 
-CURRENT_STAGE_DEADLINE: DeadlineCalculator = ElapsedHoursDeadline()
+# Development-only fallback; production working-hour deadlines need an approved D provider.
+DEVELOPMENT_STAGE_DEADLINE: DeadlineCalculator = ElapsedHoursDeadline()

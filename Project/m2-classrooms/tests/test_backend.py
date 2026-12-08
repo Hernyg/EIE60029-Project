@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import insert, text
 
+from app.deadlines import CalendarUnavailable
 from app.errors import Problem
 from app.main import create_app
 from app.settings import Settings
@@ -173,8 +174,21 @@ class Scenario:
         return path
 
 
+class ScriptedDeadline:
+    def __init__(self, *hours):
+        self.hours = list(hours)
+
+    def deadline_for_stage(self, entered_at):
+        hours = self.hours.pop(0)
+        if hours is None:
+            raise CalendarUnavailable("Authoritative calendar data is unavailable.")
+        if hours == "invalid":
+            return None
+        return entered_at + timedelta(hours=hours)
+
+
 @pytest.fixture
-def scenario():
+def scenario(request):
     url = os.getenv("M2_TEST_DATABASE_URL")
     if not url:
         pytest.skip("Set M2_TEST_DATABASE_URL to run the PostgreSQL integration tests")
@@ -191,15 +205,68 @@ def scenario():
         policy=scenario,
         transport=httpx.MockTransport(scenario.request),
         clock=lambda: scenario.now,
+        deadline_calculator=getattr(request, "param", None),
     )
     with app.state.engine.begin() as connection:
-        connection.execute(text(
-            "TRUNCATE m2.repair_cancellation_items, m2.repair_cancellations, "
-            "m2.application_events, m2.applications"
-        ))
+        connection.execute(
+            text(
+                "TRUNCATE m2.repair_cancellation_items, m2.repair_cancellations, "
+                "m2.application_events, m2.applications"
+            )
+        )
     with TestClient(app) as scenario.client:
         scenario.app = app
         yield scenario
+
+
+@pytest.mark.parametrize("scenario", [ScriptedDeadline(48, 72)], indirect=True)
+def test_injected_deadlines_apply_when_each_approval_stage_begins(scenario):
+    created = scenario.call("POST", json=scenario.application)
+    assert created.status_code == 201, created.text
+    first = created.json()
+    assert datetime.fromisoformat(first["stage_deadline"]) == scenario.now + timedelta(hours=48)
+
+    advanced = scenario.call(
+        "POST", f"/{first['application_id']}/approve", actor="admin", json={"stage": 1}
+    )
+    assert advanced.status_code == 200, advanced.text
+    second = advanced.json()
+    assert second["status"] == "pending_level_2"
+    assert second["version"] == first["version"] + 1
+    assert datetime.fromisoformat(second["stage_deadline"]) == scenario.now + timedelta(hours=72)
+    assert scenario.writes == []
+
+
+@pytest.mark.parametrize(
+    "scenario", [ScriptedDeadline(None), ScriptedDeadline("invalid")], indirect=True
+)
+def test_missing_initial_deadline_rolls_back_submission(scenario):
+    response = scenario.call("POST", json=scenario.application)
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "DEADLINE_UNAVAILABLE"
+    assert scenario.call("GET").json()["items"] == []
+    with scenario.app.state.engine.connect() as connection:
+        assert connection.scalar(text("SELECT count(*) FROM m2.application_events")) == 0
+    assert scenario.writes == []
+
+
+@pytest.mark.parametrize("scenario", [ScriptedDeadline(48, None)], indirect=True)
+def test_missing_next_stage_deadline_rolls_back_decision(scenario):
+    created = scenario.call("POST", json=scenario.application)
+    assert created.status_code == 201, created.text
+    before = created.json()
+    path = f"/{before['application_id']}"
+
+    response = scenario.call("POST", path + "/approve", actor="admin", json={"stage": 1})
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "DEADLINE_UNAVAILABLE"
+    after = scenario.call("GET", path).json()
+    assert after["status"] == before["status"]
+    assert after["version"] == before["version"]
+    assert after["stage_deadline"] == before["stage_deadline"]
+    actions = scenario.call("GET", path + "/events").json()["items"]
+    assert [event["action"] for event in actions] == ["submitted"]
+    assert scenario.writes == []
 
 
 def test_multilevel_approval_recovers_lost_response_and_withdraws(scenario):
@@ -522,7 +589,8 @@ def test_current_scoped_approver_reads_history(scenario):
     history = scenario.call("GET", path + "/events", actor="campus")
     assert history.status_code == 200
     assert [entry["action"] for entry in history.json()["items"]] == [
-        "submitted", "approved_level_1"
+        "submitted",
+        "approved_level_1",
     ]
     assert scenario.call("GET", path + "/events", actor="admin").status_code == 404
 
@@ -609,9 +677,10 @@ def test_repair_cancellation_fails_closed_and_releases_only_m2(scenario):
     app, client = repair_client(scenario)
     with client:
         path, headers, body = approved_repair_request(scenario, client)
-        assert client.post(
-            "/api/v1/repair-coordination/cancellations/op-1", json=body
-        ).status_code == 403
+        assert (
+            client.post("/api/v1/repair-coordination/cancellations/op-1", json=body).status_code
+            == 403
+        )
         scenario.repair_starts_at = "2027-01-06T09:30:00+08:00"
         uncovered = client.post(
             "/api/v1/repair-coordination/cancellations/op-1", json=body, headers=headers
@@ -626,36 +695,54 @@ def test_repair_cancellation_fails_closed_and_releases_only_m2(scenario):
         assert result.json()["status"] == "confirmed"
         assert result.json()["items"][0]["status"] == "confirmed"
         with app.state.engine.connect() as connection:
-            confirmed_at = connection.execute(text(
-                "SELECT confirmed_at FROM m2.repair_cancellations "
-                "WHERE operation_id = 'op-1'"
-            )).scalar_one()
+            confirmed_at = connection.execute(
+                text("SELECT confirmed_at FROM m2.repair_cancellations WHERE operation_id = 'op-1'")
+            ).scalar_one()
         assert scenario.call("GET", path).json()["status"] == "repair_cancelled"
         assert scenario.release_reasons == ["M2_REPAIR_CANCELLED"]
-        assert client.get(
-            "/api/v1/repair-coordination/cancellations/op-1", headers=headers
-        ).json() == result.json()
+        assert (
+            client.get("/api/v1/repair-coordination/cancellations/op-1", headers=headers).json()
+            == result.json()
+        )
         scenario.now += timedelta(hours=1)
-        assert client.post(
-            "/api/v1/repair-coordination/cancellations/op-1", json=body, headers=headers
-        ).json() == result.json()
+        assert (
+            client.post(
+                "/api/v1/repair-coordination/cancellations/op-1", json=body, headers=headers
+            ).json()
+            == result.json()
+        )
         with app.state.engine.connect() as connection:
-            assert connection.execute(text(
-                "SELECT confirmed_at FROM m2.repair_cancellations "
-                "WHERE operation_id = 'op-1'"
-            )).scalar_one() == confirmed_at
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT confirmed_at FROM m2.repair_cancellations "
+                        "WHERE operation_id = 'op-1'"
+                    )
+                ).scalar_one()
+                == confirmed_at
+            )
         other_actor = {"X-Test-Repair-Actor": "technician-2"}
-        assert client.post(
-            "/api/v1/repair-coordination/cancellations/op-1",
-            json={**body, "reason": "Different reason"},
-            headers=other_actor,
-        ).status_code == 404
+        assert (
+            client.post(
+                "/api/v1/repair-coordination/cancellations/op-1",
+                json={**body, "reason": "Different reason"},
+                headers=other_actor,
+            ).status_code
+            == 404
+        )
         assert scenario.release_reasons == ["M2_REPAIR_CANCELLED"]
         with app.state.engine.connect() as connection:
-            actions = connection.execute(text(
-                "SELECT action FROM m2.application_events "
-                "WHERE application_id = :application_id ORDER BY id"
-            ), {"application_id": body["applications"][0]["application_id"]}).scalars().all()
+            actions = (
+                connection.execute(
+                    text(
+                        "SELECT action FROM m2.application_events "
+                        "WHERE application_id = :application_id ORDER BY id"
+                    ),
+                    {"application_id": body["applications"][0]["application_id"]},
+                )
+                .scalars()
+                .all()
+            )
         assert actions[-2:] == ["repair_cancellation_requested", "repair_cancelled"]
 
 
@@ -671,23 +758,32 @@ def test_repair_cancellation_stays_pending_until_protection_and_release_confirme
         assert pending.json()["status"] == "pending"
         assert scenario.call("GET", path).json()["pending_action"] == "repair_cancelled"
         changed = {**body, "reason": "Another reason"}
-        assert client.post(
-            "/api/v1/repair-coordination/cancellations/op-2", json=changed, headers=headers
-        ).status_code == 409
+        assert (
+            client.post(
+                "/api/v1/repair-coordination/cancellations/op-2", json=changed, headers=headers
+            ).status_code
+            == 409
+        )
         scenario.repair = False
         scenario.status_unavailable = False
         app.state.workflow.sweep()
         app.state.workflow.expire(body["applications"][0]["application_id"])
         app.state.repair_coordination.sweep()
-        assert client.get(
-            "/api/v1/repair-coordination/cancellations/op-2", headers=headers
-        ).json()["status"] == "pending"
+        assert (
+            client.get("/api/v1/repair-coordination/cancellations/op-2", headers=headers).json()[
+                "status"
+            ]
+            == "pending"
+        )
         scenario.repair = True
         # A stored intent can be recovered by the periodic worker after a lost response.
         app.state.repair_coordination.sweep()
-        assert client.get(
-            "/api/v1/repair-coordination/cancellations/op-2", headers=headers
-        ).json()["status"] == "confirmed"
+        assert (
+            client.get("/api/v1/repair-coordination/cancellations/op-2", headers=headers).json()[
+                "status"
+            ]
+            == "confirmed"
+        )
         assert scenario.call("GET", path).json()["status"] == "repair_cancelled"
 
 
@@ -698,9 +794,7 @@ def test_conflict_pages_require_the_same_full_snapshot(scenario):
         scenario.repair = False
         second_path = scenario.advance_to_level_two()
         scenario.repair = True
-        refused = scenario.call(
-            "POST", second_path + "/approve", actor="campus", json={"stage": 2}
-        )
+        refused = scenario.call("POST", second_path + "/approve", actor="campus", json={"stage": 2})
         assert refused.status_code == 409
         params = {
             "room_id": "room-1",

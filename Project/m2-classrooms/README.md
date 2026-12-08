@@ -79,12 +79,12 @@ worker. `M2_TIMEOUT_ACTOR_ID` labels automatic actions in the local audit and M1
 An approved calendar provider must return explicit, timezone-aware working
 intervals for each requested date: an empty list means a confirmed non-working
 day; missing data fails closed. This can represent holidays and make-up
-workdays without assuming that weekends are always closed. The working-hours
-calculator is **not connected to application creation or stage changes**. M2
-still uses its 24 elapsed-hour development default through
-`ElapsedHoursDeadline`. The authoritative Fudan calendar, daily working
-intervals, and provider contract are required before activating the clarified
-working-hours rule.
+workdays without assuming that weekends are always closed. The calculator is
+injected through `create_app(deadline_calculator=...)` and used when an
+application enters stage 1 or stage 2. An unavailable or invalid deadline
+returns `503 DEADLINE_UNAVAILABLE` and rolls back that stage entry. The default
+remains **24 elapsed hours for development only**; no D working calendar is
+configured and this default is not the approved production expiry policy.
 Herman has named D as the source of Fudan's official working-day calendar,
 including holidays and make-up days, and clarified 24 working hours per stage
 in Asia/Shanghai. The available D API and OpenAPI expose no calendar route.

@@ -5,6 +5,7 @@ from uuid import uuid4
 from sqlalchemy import func, or_, select
 
 from app.applications import ApplicationForbidden, ApplicationService, ClassroomApplication
+from app.deadlines import DEVELOPMENT_STAGE_DEADLINE, DeadlineCalculator
 from app.errors import Problem
 from app.store import PENDING, Repository, applications, events, fetch, to_application
 
@@ -66,12 +67,14 @@ class ScopedIdentity:
             stages = self.application.required_stages
             if stages not in ([1], [1, 2]):
                 raise Problem(
-                    503, "APPROVAL_STAGES_UNAVAILABLE",
+                    503,
+                    "APPROVAL_STAGES_UNAVAILABLE",
                     "The application's approval stages have not been verified.",
                 )
             if self.application.status == "pending_level_2" and stages != [1, 2]:
                 raise Problem(
-                    503, "APPROVAL_STAGES_UNAVAILABLE",
+                    503,
+                    "APPROVAL_STAGES_UNAVAILABLE",
                     "The application's approval stages are inconsistent.",
                 )
             return len(stages)
@@ -82,9 +85,19 @@ class ScopedIdentity:
 
 
 class Workflow:
-    def __init__(self, engine, clock, identity, policy, gateway, timeout_actor_id):
+    def __init__(
+        self,
+        engine,
+        clock,
+        identity,
+        policy,
+        gateway,
+        timeout_actor_id,
+        deadline_calculator: DeadlineCalculator = DEVELOPMENT_STAGE_DEADLINE,
+    ):
         self.engine, self.clock, self.identity = engine, clock, identity
         self.policy, self.gateway, self.timeout_actor_id = policy, gateway, timeout_actor_id
+        self.deadline_calculator = deadline_calculator
 
     def service(self, repository, actor, application):
         identity = ScopedIdentity(actor, self.policy, application)
@@ -93,7 +106,12 @@ class Workflow:
 
     def submit(self, actor, token, request):
         with self.engine.begin() as connection:
-            repository = Repository(connection, self.clock(), actor.id)
+            repository = Repository(
+                connection,
+                self.clock(),
+                actor.id,
+                deadline_calculator=self.deadline_calculator,
+            )
             self.service(repository, actor, request).submit(actor.id, request)
             self.identity.check_room(token, request)
             self.gateway().check_repairs(request)
@@ -164,7 +182,13 @@ class Workflow:
         row = fetch(connection, application_id, lock=True)
         if row is None:
             raise not_found()
-        return Repository(connection, self.clock(), actor_id, row)
+        return Repository(
+            connection,
+            self.clock(),
+            actor_id,
+            row,
+            deadline_calculator=self.deadline_calculator,
+        )
 
     def approve(self, actor, token, application_id, stage, expected_version=None):
         self.expire(application_id, actor=actor, stage=stage)
@@ -224,7 +248,8 @@ class Workflow:
             raise conflict("A terminal action is already in progress.")
         if row["required_stages"] not in ([1], [1, 2]):
             raise Problem(
-                503, "APPROVAL_STAGES_UNAVAILABLE",
+                503,
+                "APPROVAL_STAGES_UNAVAILABLE",
                 "The application's approval stages have not been verified.",
             )
         return to_application(row)
@@ -326,7 +351,13 @@ class Workflow:
                 return
             if target is None:
                 target = "expired"
-                repository = Repository(connection, now, self.timeout_actor_id, row)
+                repository = Repository(
+                    connection,
+                    now,
+                    self.timeout_actor_id,
+                    row,
+                    deadline_calculator=self.deadline_calculator,
+                )
                 if self.plan_terminal(repository, replace(to_application(row), status=target)):
                     return
         self.finish_terminal(application_id, target)

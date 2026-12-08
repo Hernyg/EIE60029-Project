@@ -15,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.applications import ApplicationForbidden, ApplicationRequest
 from app.clients import DIdentity, M1Gateway, RoomPolicy, UnavailableRoomPolicy
+from app.deadlines import DEVELOPMENT_STAGE_DEADLINE, DeadlineCalculator
 from app.errors import Problem
 from app.repair_coordination import (
     CancellationRequest,
@@ -114,8 +115,13 @@ def problem_response(status, code, message):
 
 
 def create_app(
-    settings=None, *, policy: RoomPolicy | None = None,
-    repair_authorizer=None, transport=None, clock=None,
+    settings=None,
+    *,
+    policy: RoomPolicy | None = None,
+    repair_authorizer=None,
+    transport=None,
+    clock=None,
+    deadline_calculator: DeadlineCalculator | None = None,
 ):
     settings = settings or Settings()
     clock = clock or (lambda: datetime.now(UTC))
@@ -140,10 +146,12 @@ def create_app(
         policy if policy is not None else UnavailableRoomPolicy(),
         gateway,
         settings.timeout_actor_id,
+        deadline_calculator if deadline_calculator is not None else DEVELOPMENT_STAGE_DEADLINE,
     )
 
     repair = RepairCoordination(
-        workflow, repair_authorizer or UnavailableRepairAuthorizer(),
+        workflow,
+        repair_authorizer or UnavailableRepairAuthorizer(),
         settings.coordination_secret.get_secret_value(),
         settings.m1_repair_cancel_supported,
     )
