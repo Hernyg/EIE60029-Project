@@ -17,6 +17,8 @@ from app.settings import Settings
 from seeds.demo import seed
 
 LOCAL = dotenv_values(Path(__file__).resolve().parents[2] / ".env")
+# Synthetic test-only M2 -> D service credential (EIE-69); never a deployed secret.
+M2_SERVICE_TOKEN = "synthetic-m2-service-token-" + "x" * 16
 
 
 class Clock:
@@ -65,9 +67,9 @@ def owner(database_urls):
     engine = create_engine(database_urls[0])
     with engine.begin() as connection:
         connection.execute(
-            text("""TRUNCATE d.rooms, d.audit_events, d.sessions,
+            text("""TRUNCATE d.campuses, d.rooms, d.audit_events, d.sessions,
           d.login_buckets, d.user_roles, d.role_permissions, d.users,
-          d.roles, d.permissions, d.departments RESTART IDENTITY CASCADE""")
+          d.roles, d.departments RESTART IDENTITY CASCADE""")
         )
     seed(engine, "Synthetic-test-password-123!")
     yield engine
@@ -82,7 +84,10 @@ def clock():
 @pytest.fixture
 def application(owner, database_urls, clock):
     settings = Settings(
-        database_url=database_urls[1], csrf_secret="test-key-" * 8, origin="http://testserver"
+        database_url=database_urls[1],
+        csrf_secret="test-key-" * 8,
+        origin="http://testserver",
+        m2_service_token=M2_SERVICE_TOKEN,
     )
     app = create_app(settings=settings, clock=clock)
     yield app

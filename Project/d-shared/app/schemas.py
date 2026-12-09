@@ -45,6 +45,18 @@ class RoomList(BaseModel):
     offset: int = Field(ge=0)
 
 
+class RoomApprovalPolicy(BaseModel):
+    room_id: str
+    policy_revision: int = Field(ge=1)
+    required_stages: list[Literal[1, 2]]
+
+
+class RoomApprovalAuthority(BaseModel):
+    room_id: str
+    stage: Literal[1, 2]
+    allowed: Literal[True]
+
+
 class RepairTechnician(BaseModel):
     id: str
     identifier: str
