@@ -21,12 +21,18 @@ from app.workflow import Workflow
 
 
 class RepairAuthorizer(Protocol):
-    def authorize(self, request: Request, *, ticket_id: str | None, room_id: str | None) -> str:
+    def authorize(self, request: Request, *, ticket_id: str, room_id: str) -> str:
         """Verify M3 service, repair ticket, acting user and scope; return canonical actor ID."""
+
+    def authorize_service(self, request: Request) -> str:
+        """Verify the M3 service alone, for status reads after the user session expired."""
 
 
 class UnavailableRepairAuthorizer:
     def authorize(self, request, *, ticket_id, room_id):
+        self.authorize_service(request)
+
+    def authorize_service(self, request):
         raise Problem(
             503, "REPAIR_AUTHORIZATION_UNAVAILABLE",
             "Repair coordination authorization could not be verified.",
@@ -75,11 +81,14 @@ class RepairCoordination:
         self.secret = secret.encode()
         self.release_supported = release_supported
 
-    def authorize(self, request, *, ticket_id=None, room_id=None):
+    def require_configured(self):
         if not self.secret:
             raise coordination_error(
                 "REPAIR_COORDINATION_UNAVAILABLE", "Repair coordination is not configured.", 503
             )
+
+    def authorize(self, request, *, ticket_id, room_id):
+        self.require_configured()
         actor_id = self.authorizer.authorize(request, ticket_id=ticket_id, room_id=room_id)
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 64:
             raise coordination_error(
@@ -114,7 +123,7 @@ class RepairCoordination:
             ),
         )
 
-    def snapshot(self, connection, room_id, starts_at, ends_at, *, lock=False):
+    def snapshot(self, connection, ticket_id, room_id, starts_at, ends_at, *, lock=False):
         query = select(applications).where(self.overlaps(room_id, starts_at, ends_at))
         query = query.order_by(applications.c.application_id)
         if lock:
@@ -143,6 +152,8 @@ class RepairCoordination:
             for row in rows
         ]
         snapshot = {
+            # The token confirms this ticket's warning only; another ticket must re-preview.
+            "ticket_id": ticket_id,
             "room_id": room_id,
             "starts_at": starts_at.astimezone(UTC).isoformat(),
             "ends_at": ends_at.astimezone(UTC).isoformat() if ends_at else None,
@@ -155,12 +166,14 @@ class RepairCoordination:
         return rows, preview, token
 
     def conflicts(
-        self, request, room_id, starts_at, ends_at, limit, offset,
+        self, request, ticket_id, room_id, starts_at, ends_at, limit, offset,
         expected_conflict_token=None,
     ):
-        self.authorize(request, room_id=room_id)
+        self.authorize(request, ticket_id=ticket_id, room_id=room_id)
         with self.workflow.engine.connect() as connection:
-            rows, _preview, token = self.snapshot(connection, room_id, starts_at, ends_at)
+            rows, _preview, token = self.snapshot(
+                connection, ticket_id, room_id, starts_at, ends_at
+            )
         if expected_conflict_token is not None and not hmac.compare_digest(
             expected_conflict_token.encode("utf-8"), token.encode("ascii")
         ):
@@ -215,7 +228,8 @@ class RepairCoordination:
                     )
             else:
                 rows, preview, token = self.snapshot(
-                    connection, payload.room_id, payload.starts_at, payload.ends_at, lock=True
+                    connection, payload.ticket_id, payload.room_id, payload.starts_at,
+                    payload.ends_at, lock=True,
                 )
                 if not self.protection_covers(
                     preview, payload.m3_restriction_id, payload.starts_at, payload.ends_at
@@ -373,9 +387,16 @@ class RepairCoordination:
                     repair_cancellation_items.c.operation_id == operation_id
                 ).order_by(repair_cancellation_items.c.application_id)
             ).mappings().all()
+        def utc(value):
+            return value.astimezone(UTC) if value is not None else None
+
         return {
             "operation_id": operation_id, "status": operation["status"],
             "room_id": operation["room_id"], "ticket_id": operation["ticket_id"],
+            "m3_restriction_id": operation["m3_restriction_id"],
+            "starts_at": utc(operation["starts_at"]), "ends_at": utc(operation["ends_at"]),
+            "created_at": utc(operation["created_at"]),
+            "confirmed_at": utc(operation["confirmed_at"]),
             "items": [
                 {
                     "application_id": item["application_id"],
@@ -387,13 +408,8 @@ class RepairCoordination:
         }
 
     def get(self, request, operation_id):
-        self.authorize(request)
-        with self.workflow.engine.connect() as connection:
-            operation = connection.execute(
-                select(repair_cancellations.c.ticket_id, repair_cancellations.c.room_id)
-                .where(repair_cancellations.c.operation_id == operation_id)
-            ).one_or_none()
-        if operation is None:
-            raise coordination_error("OPERATION_NOT_FOUND", "Operation not found.", 404)
-        self.authorize(request, ticket_id=operation.ticket_id, room_id=operation.room_id)
+        # Herman's Q4/Q5: M3 recovers its operations with the service credential alone, so an
+        # expired or reassigned technician session cannot strand a recorded intent.
+        self.require_configured()
+        self.authorizer.authorize_service(request)
         return self.result(operation_id)

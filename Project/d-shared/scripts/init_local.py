@@ -23,6 +23,15 @@ M3_KEYS = (
     "M3_M1_SERVICE_TOKEN",
 )
 
+# EIE-48: M2's database roles, its conflict-token HMAC key, and the secret M3 sends to M2 in
+# X-Service-Token. Kept separate from M3_KEYS so earlier files gain them without changes.
+M2_KEYS = (
+    "M2_OWNER_PASSWORD",
+    "M2_APP_PASSWORD",
+    "M2_COORDINATION_SECRET",
+    "M3_M2_SERVICE_TOKEN",
+)
+
 
 def credentials(keys):
     return "".join(f"{key}={secrets.token_urlsafe(32)}\n" for key in keys)
@@ -31,13 +40,13 @@ def credentials(keys):
 def initialize(destination):
     try:
         with destination.open("x", encoding="utf-8", newline="\n") as file:
-            file.write(credentials(D_KEYS + M3_KEYS))
+            file.write(credentials(D_KEYS + M3_KEYS + M2_KEYS))
         return "Created ignored Project/.env; keep its values private."
     except FileExistsError:
         with destination.open("r+", encoding="utf-8", newline="") as file:
             current = file.read()
             existing = set(re.findall(r"(?m)^[ \t]*(?:export[ \t]+)?(\w+)[ \t]*=", current))
-            missing = [key for key in M3_KEYS if key not in existing]
+            missing = [key for key in M3_KEYS + M2_KEYS if key not in existing]
             if missing:
                 if current and not current.endswith(("\n", "\r")):
                     file.write("\n")
