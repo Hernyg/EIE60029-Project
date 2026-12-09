@@ -86,6 +86,10 @@ services:
       M3_DISPATCH_SLA_HOURS: ${M3_DISPATCH_SLA_HOURS:-4}
       M3_START_SLA_HOURS: ${M3_START_SLA_HOURS:-24}
       M3_RATING_DAYS: ${M3_RATING_DAYS:-7}
+      # EIE-48: M3's future M2 client (not read by M3 yet). Empty means M2 coordination is
+      # not configured, so existing .env files still start. Same secret as M2_M3_SERVICE_TOKEN.
+      M3_M2_BASE_URL: ${M3_M2_BASE_URL:-}
+      M3_M2_SERVICE_TOKEN: ${M3_M2_SERVICE_TOKEN:-}
     ports: ["127.0.0.1:${M3_PORT:-8002}:8002"]
     depends_on:
       d: {condition: service_healthy}
@@ -138,6 +142,56 @@ services:
       migrate-m1: {condition: service_completed_successfully}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health/ready', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  # EIE-48/EIE-71: M2 classroom applications. No fixed image name, so `-p` projects don't
+  # share a tag. M2's policy client for D is Natalia's EIE-71 item; submissions return 503
+  # until then. M2 keys default to empty so older .env files still start D/M1/M3:
+  # provision-m2 then stops with a message and M2 does not start; an empty M3 token or
+  # coordination secret keeps repair coordination at 503.
+  provision-m2:
+    image: *postgres-image
+    entrypoint: ["psql", "-X", "--set=ON_ERROR_STOP=1", "--file=/provision.sql"]
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGDATABASE: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Run scripts/init_local.py first}
+      M2_OWNER_PASSWORD: ${M2_OWNER_PASSWORD:-}
+      M2_APP_PASSWORD: ${M2_APP_PASSWORD:-}
+    volumes:
+      - ./m2-classrooms/scripts/provision.sql:/provision.sql:ro
+    depends_on:
+      db: {condition: service_healthy}
+  migrate-m2:
+    build: ./m2-classrooms
+    environment:
+      M2_DATABASE_URL: postgresql+psycopg://m2_owner:${M2_OWNER_PASSWORD:-}@db:5432/campus_m2
+    depends_on:
+      provision-m2: {condition: service_completed_successfully}
+    command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
+  m2:
+    build: ./m2-classrooms
+    environment:
+      M2_DATABASE_URL: postgresql+psycopg://m2_app:${M2_APP_PASSWORD:-}@db:5432/campus_m2
+      M2_D_BASE_URL: http://d:8000
+      M2_M1_BASE_URL: http://m1:8001
+      M2_M1_SERVICE_TOKEN: ${M2_M1_SERVICE_TOKEN:?Run scripts/init_local.py to add M1 credentials}
+      # EIE-69 name; empty until that change lands. M2 does not send it yet.
+      M2_D_SERVICE_TOKEN: ${M2_D_SERVICE_TOKEN:-}
+      M2_M3_SERVICE_TOKEN: ${M3_M2_SERVICE_TOKEN:-}
+      M2_COORDINATION_SECRET: ${M2_COORDINATION_SECRET:-}
+      # M1 on main (f59fbb4+) accepts M2_REPAIR_CANCELLED.
+      M2_M1_REPAIR_CANCEL_SUPPORTED: "true"
+      M2_SWEEP_SECONDS: ${M2_SWEEP_SECONDS:-60}
+    ports: ["127.0.0.1:${M2_PORT:-8003}:8003"]
+    depends_on:
+      d: {condition: service_healthy}
+      m1: {condition: service_healthy}
+      migrate-m2: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health/ready', timeout=2)"]
       interval: 3s
       timeout: 3s
       retries: 20

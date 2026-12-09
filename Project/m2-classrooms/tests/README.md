@@ -38,6 +38,10 @@ M2 application, and temporary repair restriction in those instances. Alongside
 
 Then run `uv run pytest -q tests/test_live_services.py`. This verifies actual D session and
 catalogue responses, M1 conflicts with an existing seat booking, final room restriction,
-and release while M3 protection remains active. The test-only policy grants access to
+and release while M3 protection remains active. The second live check uses the real repair
+verifier: a test-only M3 service secret plus the seeded technician's live D session. Without `M3_REPAIR`
+protection, M2 refuses the cancellation and its M1 record stays active. Afterwards, it releases only the
+M2 record with `M2_REPAIR_CANCELLED` while the M3 record stays active. It needs M1 at or after
+`f59fbb4`. The test-only policy grants access to
 specific synthetic D user and room IDs. D policy publication and M3's classroom
 cancellation workflow require their own acceptance checks once those contracts exist.

@@ -616,6 +616,9 @@ class TestRepairAuthorizer:
             raise Problem(403, "FORBIDDEN", "Repair coordination denied.")
         return actor
 
+    def authorize_service(self, request):
+        return self.authorize(request, ticket_id=None, room_id=None)
+
 
 def repair_client(scenario, *, release_supported=True):
     app = create_app(
@@ -642,6 +645,7 @@ def approved_repair_request(scenario, client):
     assert approved.status_code == 200, approved.text
     scenario.repair = True
     params = {
+        "ticket_id": "repair-1",
         "room_id": "room-1",
         "starts_at": scenario.application["starts_at"],
         "ends_at": scenario.application["ends_at"],
@@ -651,7 +655,6 @@ def approved_repair_request(scenario, client):
     assert preview.status_code == 200, preview.text
     assert preview.json()["total"] == 1
     body = {
-        "ticket_id": "repair-1",
         **params,
         "m3_restriction_id": "repair-1",
         "applications": [
@@ -671,7 +674,11 @@ def approved_repair_request(scenario, client):
 def test_repair_cancellation_fails_closed_and_releases_only_m2(scenario):
     unauthenticated = scenario.client.get(
         "/api/v1/repair-coordination/conflicts",
-        params={"room_id": "room-1", "starts_at": scenario.application["starts_at"]},
+        params={
+            "ticket_id": "repair-1",
+            "room_id": "room-1",
+            "starts_at": scenario.application["starts_at"],
+        },
     )
     assert unauthenticated.status_code == 503
     app, client = repair_client(scenario)
@@ -797,6 +804,7 @@ def test_conflict_pages_require_the_same_full_snapshot(scenario):
         refused = scenario.call("POST", second_path + "/approve", actor="campus", json={"stage": 2})
         assert refused.status_code == 409
         params = {
+            "ticket_id": "repair-1",
             "room_id": "room-1",
             "starts_at": scenario.application["starts_at"],
             "ends_at": scenario.application["ends_at"],
