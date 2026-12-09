@@ -40,6 +40,7 @@ class Scenario:
         self.before_m1_write = None
         self.on_teacher_auth = None
         self.required_levels = 2
+        self.room_ids = ["room-1"]
 
     def request(self, request):
         token = request.headers["Authorization"].removeprefix("Bearer ")
@@ -54,7 +55,7 @@ class Scenario:
                     json={
                         "items": [
                             {
-                                "id": "room-1",
+                                "id": room_id,
                                 "active": True,
                                 "booking_modes": ["whole_room"],
                                 "time_zone": "Asia/Shanghai",
@@ -62,8 +63,9 @@ class Scenario:
                                     "wednesday": [{"opens": "08:00", "closes": "18:00"}]
                                 },
                             }
+                            for room_id in self.room_ids
                         ],
-                        "total": 1,
+                        "total": len(self.room_ids),
                     },
                 )
             if token == "teacher" and self.on_teacher_auth is not None:
@@ -93,7 +95,7 @@ class Scenario:
             return httpx.Response(
                 200,
                 json={
-                    "room_id": "room-1",
+                    "room_id": request.url.path.split("/")[-2],
                     "bookings": [],
                     "restrictions": restrictions,
                     "conflict_token": "test",
@@ -145,10 +147,10 @@ class Scenario:
         return httpx.Response(200, json=self.restrictions[record])
 
     def can_submit(self, actor, request):
-        return actor.id == "teacher" and request.room_id == "room-1"
+        return actor.id == "teacher" and request.room_id in self.room_ids
 
     def can_decide(self, actor, room_id, stage):
-        return room_id == "room-1" and (actor.id, stage) in {("admin", 1), ("campus", 2)}
+        return room_id in self.room_ids and (actor.id, stage) in {("admin", 1), ("campus", 2)}
 
     def approval_levels(self, actor, room_id):
         return self.required_levels
@@ -577,7 +579,6 @@ def test_applicant_reads_decision_history_without_exposing_it_to_others(scenario
         "approved_level_1",
     ]
     assert scenario.call("GET", path + "/events", actor="student").status_code == 404
-    assert scenario.call("GET", path + "/events", actor="admin").status_code == 404
 
 
 def test_current_scoped_approver_reads_history(scenario):
@@ -592,7 +593,9 @@ def test_current_scoped_approver_reads_history(scenario):
         "submitted",
         "approved_level_1",
     ]
-    assert scenario.call("GET", path + "/events", actor="admin").status_code == 404
+    # The room's stage-1 approver keeps read access after deciding that stage.
+    assert scenario.call("GET", path + "/events", actor="admin").status_code == 200
+    assert scenario.call("GET", path + "/events", actor="student").status_code == 404
 
 
 def test_approval_queue_excludes_own_application_even_with_room_permission(scenario):
@@ -879,3 +882,380 @@ def test_repair_worker_visits_newer_operations_after_stuck_first_page(scenario):
         app.state.repair_coordination.resume = visited.append
         app.state.repair_coordination.sweep()
         assert visited == [f"op-{number:03}" for number in range(101)]
+
+
+def advance_clock_during_authority_check(scenario, actor_id, stage, delta):
+    original = Scenario.can_decide
+
+    def slow_authority_check(actor, room_id, checked_stage):
+        allowed = original(scenario, actor, room_id, checked_stage)
+        if actor.id == actor_id and checked_stage == stage:
+            # A controlled clock simulates a long-running D authority check.
+            scenario.now += delta
+        return allowed
+
+    scenario.can_decide = slow_authority_check
+
+
+@pytest.mark.parametrize("scenario", [ScriptedDeadline(24, 72, 72)], indirect=True)
+def test_stage_one_expiring_during_authority_check_does_not_advance(scenario):
+    created = scenario.call("POST", json=scenario.application)
+    assert created.status_code == 201, created.text
+    path = "/" + created.json()["application_id"]
+    scenario.now += timedelta(hours=23, minutes=59)
+    advance_clock_during_authority_check(scenario, "admin", 1, timedelta(minutes=2))
+
+    response = scenario.call("POST", path + "/approve", actor="admin", json={"stage": 1})
+
+    assert response.status_code == 409
+    current = scenario.call("GET", path).json()
+    assert current["status"] == "expired"
+    assert current["stage_deadline"] is None
+    actions = [item["action"] for item in scenario.call("GET", path + "/events").json()["items"]]
+    assert "approved_level_1" not in actions
+    assert actions == ["submitted", "expired"]
+    assert scenario.writes == []
+
+
+@pytest.mark.parametrize("scenario", [ScriptedDeadline(24, 72)], indirect=True)
+def test_stage_two_deadline_starts_when_stage_one_is_recorded(scenario):
+    created = scenario.call("POST", json=scenario.application)
+    assert created.status_code == 201, created.text
+    path = "/" + created.json()["application_id"]
+    advance_clock_during_authority_check(scenario, "admin", 1, timedelta(minutes=5))
+    started = scenario.now
+
+    response = scenario.call("POST", path + "/approve", actor="admin", json={"stage": 1})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "pending_level_2"
+    assert scenario.now > started
+    assert datetime.fromisoformat(response.json()["stage_deadline"]) >= started + timedelta(
+        hours=72, minutes=5
+    )
+
+
+def test_rejection_after_deadline_during_authority_check_is_not_recorded(scenario):
+    created = scenario.call("POST", json=scenario.application)
+    path = "/" + created.json()["application_id"]
+    scenario.now += timedelta(hours=23, minutes=59)
+    advance_clock_during_authority_check(scenario, "admin", 1, timedelta(minutes=2))
+    response = scenario.call(
+        "POST", path + "/reject", actor="admin", json={"stage": 1, "reason": "Late"}
+    )
+    assert response.status_code == 409
+    assert scenario.call("GET", path).json()["status"] == "expired"
+
+
+def approve_fully(scenario, application=None):
+    created = scenario.call("POST", json=application or scenario.application)
+    assert created.status_code == 201, created.text
+    path = "/" + created.json()["application_id"]
+    for actor, stage in (("admin", 1), ("campus", 2)):
+        decided = scenario.call("POST", path + "/approve", actor=actor, json={"stage": stage})
+        assert decided.status_code == 200, decided.text
+    assert decided.json()["status"] == "approved"
+    return path, decided.json()
+
+
+def test_assigned_approvers_read_completed_requests_until_assignment_is_revoked(scenario):
+    approved_path, _ = approve_fully(scenario)
+    created = scenario.call("POST", json=scenario.application)
+    rejected_path = "/" + created.json()["application_id"]
+    rejected = scenario.call(
+        "POST", rejected_path + "/reject", actor="admin", json={"stage": 1, "reason": "Exam"}
+    )
+    assert rejected.json()["status"] == "rejected"
+
+    for actor in ("admin", "campus"):
+        for path in (approved_path, rejected_path):
+            assert scenario.call("GET", path, actor=actor).status_code == 200
+            history = scenario.call("GET", path + "/events", actor=actor)
+            assert history.status_code == 200
+            assert history.json()["total"] >= 2
+        queue = scenario.call(
+            "GET", actor=actor, params={"room_id": "room-1", "stage": 1 if actor == "admin" else 2}
+        )
+        assert queue.status_code == 200
+    for path in (approved_path, rejected_path):
+        assert scenario.call("GET", path, actor="student").status_code == 404
+        assert scenario.call("GET", path + "/events", actor="student").status_code == 404
+
+    # D revokes the room administrator's assignment; the campus assignment remains.
+    scenario.can_decide = lambda actor, room_id, stage: (
+        room_id == "room-1" and (actor.id, stage) == ("campus", 2)
+    )
+    for path in (approved_path, rejected_path):
+        assert scenario.call("GET", path, actor="admin").status_code == 404
+        assert scenario.call("GET", path + "/events", actor="admin").status_code == 404
+    assert (
+        scenario.call("GET", actor="admin", params={"room_id": "room-1", "stage": 1}).status_code
+        == 403
+    )
+    assert scenario.call("GET", approved_path, actor="campus").status_code == 200
+
+
+def test_one_stage_application_is_outside_campus_assignment_scope(scenario):
+    scenario.required_levels = 1
+    created = scenario.call("POST", json=scenario.application)
+    path = "/" + created.json()["application_id"]
+    assert scenario.call("GET", path, actor="admin").status_code == 200
+    assert scenario.call("GET", path, actor="campus").status_code == 404
+
+
+EDITED_TIME = {
+    "starts_at": "2027-01-06T14:00:00+08:00",
+    "ends_at": "2027-01-06T15:30:00+08:00",
+}
+
+
+def edit(scenario, path, version, actor="teacher", **changes):
+    body = {**scenario.application, **changes, "expected_version": version}
+    return scenario.call("PUT", path, actor=actor, json=body)
+
+
+def test_purpose_edit_keeps_the_current_stage_and_deadline(scenario):
+    path = scenario.advance_to_level_two()
+    before = scenario.call("GET", path).json()
+    scenario.now += timedelta(hours=1)
+    edited = edit(scenario, path, before["version"], purpose="Revised seminar")
+    assert edited.status_code == 200, edited.text
+    after = edited.json()
+    assert after["status"] == "pending_level_2"
+    assert after["purpose"] == "Revised seminar"
+    assert after["stage_deadline"] == before["stage_deadline"]
+    assert after["version"] == before["version"] + 1
+    actions = [item["action"] for item in scenario.call("GET", path + "/events").json()["items"]]
+    assert actions[-1] == "edited"
+    assert scenario.writes == []
+
+
+@pytest.mark.parametrize("changes", [EDITED_TIME, {"room_id": "room-2"}], ids=["time", "room"])
+def test_room_or_time_edit_restarts_approval_at_stage_one(scenario, changes):
+    scenario.room_ids.append("room-2")
+    path = scenario.advance_to_level_two()
+    before = scenario.call("GET", path).json()
+    scenario.now += timedelta(hours=2)
+    scenario.required_levels = 1
+
+    edited = edit(scenario, path, before["version"], **changes)
+
+    assert edited.status_code == 200, edited.text
+    after = edited.json()
+    assert after["status"] == "pending_level_1"
+    assert datetime.fromisoformat(after["stage_deadline"]) == scenario.now + timedelta(hours=24)
+    for field, value in changes.items():
+        expected = datetime.fromisoformat(value) if field != "room_id" else value
+        actual = datetime.fromisoformat(after[field]) if field != "room_id" else after[field]
+        assert actual == expected
+    room = after["room_id"]
+    stage_two = scenario.call("GET", actor="campus", params={"room_id": room, "stage": 2})
+    assert stage_two.json()["items"] == []
+    stage_one = scenario.call("GET", actor="admin", params={"room_id": room, "stage": 1})
+    assert [item["application_id"] for item in stage_one.json()["items"]] == [
+        after["application_id"]
+    ]
+    assert edit(scenario, path, before["version"], **changes).status_code == 409
+    # The restart snapshots the current policy, so stage 1 is now final.
+    approved = scenario.call("POST", path + "/approve", actor="admin", json={"stage": 1})
+    assert approved.json()["status"] == "approved"
+    actions = [item["action"] for item in scenario.call("GET", path + "/events").json()["items"]]
+    assert actions[:4] == [
+        "submitted",
+        "approved_level_1",
+        "edited_restarted",
+        "approval_attempt_started",
+    ]
+
+
+def test_edits_are_limited_to_the_applicants_valid_pending_requests(scenario):
+    created = scenario.call("POST", json=scenario.application)
+    path = "/" + created.json()["application_id"]
+    version = created.json()["version"]
+    assert edit(scenario, path, version, actor="admin").status_code == 404
+    assert edit(scenario, path, version + 1, purpose="x").json()["error"]["code"] == (
+        "STALE_APPLICATION"
+    )
+    closed = edit(
+        scenario,
+        path,
+        version,
+        starts_at="2027-01-06T19:00:00+08:00",
+        ends_at="2027-01-06T20:00:00+08:00",
+    )
+    assert closed.status_code == 422
+    assert closed.json()["error"]["code"] == "OUTSIDE_OPENING_HOURS"
+    scenario.repair = True
+    assert edit(scenario, path, version, **EDITED_TIME).json()["error"]["code"] == (
+        "ROOM_UNDER_REPAIR"
+    )
+    scenario.repair = False
+    unchanged = scenario.call("GET", path).json()
+    assert unchanged["version"] == version
+    assert unchanged["starts_at"] == created.json()["starts_at"]
+
+    approved_path, approved = approve_fully(scenario)
+    assert edit(scenario, approved_path, approved["version"], purpose="x").status_code == 409
+
+    in_flight = scenario.advance_to_level_two()
+    scenario.lose_response = scenario.status_unavailable = True
+    assert (
+        scenario.call("POST", in_flight + "/approve", actor="campus", json={"stage": 2}).status_code
+        == 503
+    )
+    scenario.status_unavailable = False
+    attempt = scenario.call("GET", in_flight).json()
+    assert edit(scenario, in_flight, attempt["version"], **EDITED_TIME).status_code == 409
+
+    expiring = scenario.call("POST", json=scenario.application).json()
+    scenario.now += timedelta(hours=24)
+    late = edit(scenario, "/" + expiring["application_id"], expiring["version"], purpose="x")
+    assert late.status_code == 409
+    assert scenario.call("GET", "/" + expiring["application_id"]).json()["status"] == "expired"
+
+
+def test_teacher_withdraws_only_their_approved_booking_before_it_starts(scenario):
+    first_path, first = approve_fully(scenario)
+    second_path, second = approve_fully(scenario, {**scenario.application, **EDITED_TIME})
+    assert scenario.call("POST", first_path + "/withdraw", actor="admin").status_code == 404
+
+    withdrawn = scenario.call("POST", first_path + "/withdraw")
+
+    assert withdrawn.status_code == 200, withdrawn.text
+    assert withdrawn.json()["status"] == "withdrawn"
+    assert scenario.restrictions[first["approval_attempt_id"]]["status"] == "released"
+    assert scenario.restrictions[second["approval_attempt_id"]]["status"] == "active"
+    assert scenario.release_reasons == ["M2_WITHDRAWN"]
+    assert scenario.call("GET", second_path).json()["status"] == "approved"
+
+
+def test_approved_booking_cannot_be_withdrawn_once_it_starts(scenario):
+    path, approved = approve_fully(scenario)
+    scenario.now = datetime.fromisoformat(scenario.application["starts_at"]).astimezone(UTC)
+
+    refused = scenario.call("POST", path + "/withdraw")
+
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "BOOKING_STARTED"
+    assert scenario.call("GET", path).json()["status"] == "approved"
+    assert scenario.restrictions[approved["approval_attempt_id"]]["status"] == "active"
+    assert scenario.release_reasons == []
+
+
+def test_cutoff_is_rechecked_after_a_slow_withdrawal_authorization(scenario):
+    path, approved = approve_fully(scenario)
+    starts_at = datetime.fromisoformat(scenario.application["starts_at"]).astimezone(UTC)
+    scenario.now = starts_at - timedelta(seconds=30)
+
+    def slow_withdrawal_check(actor, application):
+        scenario.now += timedelta(minutes=1)
+        return actor.id == application.applicant_id
+
+    scenario.can_withdraw = slow_withdrawal_check
+    refused = scenario.call("POST", path + "/withdraw")
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "BOOKING_STARTED"
+    assert scenario.restrictions[approved["approval_attempt_id"]]["status"] == "active"
+
+
+def test_withdrawal_intent_before_start_recovers_after_start(scenario):
+    path, approved = approve_fully(scenario)
+    attempt = approved["approval_attempt_id"]
+    scenario.lose_release = scenario.status_unavailable = True
+    body = {"expected_version": approved["version"]}
+    pending = scenario.call("POST", path + "/withdraw", json=body)
+    assert pending.status_code == 503
+    intent = scenario.call("GET", path).json()
+    assert intent["status"] == "approved"
+    assert intent["pending_action"] == "withdrawn"
+
+    scenario.status_unavailable = False
+    scenario.now = datetime.fromisoformat(scenario.application["starts_at"]).astimezone(
+        UTC
+    ) + timedelta(minutes=5)
+    scenario.app.state.workflow.sweep()
+
+    current = scenario.call("GET", path).json()
+    assert current["status"] == "withdrawn"
+    assert current["pending_action"] is None
+    assert scenario.restrictions[attempt]["status"] == "released"
+    assert scenario.release_reasons == ["M2_WITHDRAWN", "M2_WITHDRAWN"]
+    replay = scenario.call("POST", path + "/withdraw", json=body)
+    assert replay.status_code == 200
+    assert replay.json()["status"] == "withdrawn"
+
+
+def room_history(scenario, actor, stage, **params):
+    query = {"room_id": "room-1", "stage": stage, "include_completed": "true", **params}
+    return scenario.call("GET", actor=actor, params=query)
+
+
+def test_room_history_lists_completed_requests_within_live_stage_scope(scenario):
+    approved_path, _ = approve_fully(scenario)
+    scenario.now += timedelta(minutes=1)
+    rejected = scenario.call("POST", json=scenario.application).json()
+    scenario.call(
+        "POST",
+        f"/{rejected['application_id']}/reject",
+        actor="admin",
+        json={"stage": 1, "reason": "Exam"},
+    )
+    scenario.now += timedelta(minutes=1)
+    pending_path = scenario.advance_to_level_two()
+    scenario.now += timedelta(minutes=1)
+    scenario.required_levels = 1
+    one_stage = scenario.call("POST", json=scenario.application).json()
+    ids = {
+        "approved": approved_path[1:],
+        "rejected": rejected["application_id"],
+        "pending": pending_path[1:],
+        "one_stage": one_stage["application_id"],
+    }
+
+    stage_one = room_history(scenario, "admin", 1)
+    assert stage_one.status_code == 200, stage_one.text
+    # Same newest-first order as the pending queue.
+    assert [item["application_id"] for item in stage_one.json()["items"]] == [
+        ids["one_stage"],
+        ids["pending"],
+        ids["rejected"],
+        ids["approved"],
+    ]
+    assert stage_one.json()["total"] == 4
+    # The campus assignment covers only requests that required stage 2.
+    stage_two = room_history(scenario, "campus", 2)
+    assert {item["application_id"] for item in stage_two.json()["items"]} == {
+        ids["approved"],
+        ids["rejected"],
+        ids["pending"],
+    }
+    first = room_history(scenario, "admin", 1, limit=2, offset=0).json()
+    second = room_history(scenario, "admin", 1, limit=2, offset=2).json()
+    assert [item["application_id"] for item in first["items"] + second["items"]] == [
+        item["application_id"] for item in stage_one.json()["items"]
+    ]
+    assert first["total"] == second["total"] == 4
+    # Without the flag the pending queue is unchanged.
+    queue = scenario.call("GET", actor="admin", params={"room_id": "room-1", "stage": 1})
+    assert [item["application_id"] for item in queue.json()["items"]] == [ids["one_stage"]]
+
+    assert room_history(scenario, "student", 1).status_code == 403
+    assert room_history(scenario, "campus", 1).status_code == 403
+    scenario.can_decide = lambda actor, room_id, stage: False
+    revoked = room_history(scenario, "admin", 1)
+    assert revoked.status_code == 403
+    assert "items" not in revoked.json()
+
+
+def test_room_history_excludes_the_approvers_own_requests(scenario):
+    approve_fully(scenario)
+    scenario.can_decide = lambda actor, room_id, stage: actor.id == "teacher" and stage == 1
+    history = room_history(scenario, "teacher", 1)
+    assert history.status_code == 200
+    assert history.json()["items"] == []
+    assert history.json()["total"] == 0
+
+
+def test_room_history_flag_requires_a_room_and_stage(scenario):
+    response = scenario.call("GET", params={"include_completed": "true"})
+    assert response.status_code == 422

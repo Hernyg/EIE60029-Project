@@ -46,6 +46,10 @@ class Submission(BaseModel):
         return self
 
 
+class Edit(Submission):
+    expected_version: Annotated[int, Field(strict=True, ge=1)]
+
+
 class Withdrawal(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_version: Annotated[int, Field(strict=True, ge=1)] | None = None
@@ -235,14 +239,24 @@ def create_app(
         offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
         room_id: RoomId | None = None,
         stage: Annotated[int, Query(ge=1, le=2)] | None = None,
+        include_completed: bool = False,
     ):
         if (room_id is None) != (stage is None):
             raise Problem(422, "INVALID_REQUEST", "Specify both room_id and stage for a queue.")
-        return workflow.list(user[0], limit, offset, room_id, stage)
+        if include_completed and room_id is None:
+            raise Problem(422, "INVALID_REQUEST", "Room history requires room_id and stage.")
+        return workflow.list(user[0], limit, offset, room_id, stage, include_completed)
 
     @app.get("/api/v1/applications/{application_id}", response_model=ApplicationView)
     def get(application_id: str, user: User):
         return workflow.get(user[0], application_id)
+
+    @app.put("/api/v1/applications/{application_id}", response_model=ApplicationView)
+    def edit(application_id: str, body: Edit, user: User):
+        fields = body.model_dump(exclude={"expected_version"})
+        return workflow.edit(
+            *user, application_id, ApplicationRequest(**fields), body.expected_version
+        )
 
     @app.get("/api/v1/applications/{application_id}/events", response_model=ApplicationEventPage)
     def history(
