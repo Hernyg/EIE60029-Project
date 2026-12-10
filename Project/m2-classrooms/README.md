@@ -142,9 +142,9 @@ still needs team agreement.
   locked restriction creation to reject final approval if a repair won the race. M3 can see
   active M2 restrictions in its existing conflict preview. The three repair coordination
   routes below implement the EIE-48 proposal behind a fail-closed authorization boundary.
-  The proposal is not a finalized wire or authentication contract. The default deployment
-  cannot use these routes until Herman supplies the service and delegated-user verifier
-  and M1's `M2_REPAIR_CANCELLED` support is present. See the [M3 API](../contracts/m3-api.md)
+  The final M2-M3 wire contract remains under review. The default deployment
+  cannot use these routes without an M3 service token and a coordination secret;
+  cancellation additionally requires explicit M1 repair-release support. See the [M3 API](../contracts/m3-api.md)
   and [coordination proposal](../contracts/m2-m3-repair-coordination-proposal.md).
 - Decisions, attempts, and terminal transitions are audited locally. Shared D audit
   ingestion and notification delivery are pending producer contracts.
@@ -152,19 +152,26 @@ still needs team agreement.
 
 ### Repair coordination boundary
 
-`create_app(repair_authorizer=...)` accepts a server-side verifier with
-`authorize(request, *, ticket_id, room_id) -> actor_id`. It must verify the M3
-service, delegated actor, ticket, room and scope against trusted data. The default
-verifier always returns 503. Configure `M2_COORDINATION_SECRET` with a private
-server-side value for the opaque conflict token. Only after deploying M1 support
-for `M2_REPAIR_CANCELLED`, set `M2_M1_REPAIR_CANCEL_SUPPORTED=true`; it defaults
-to false. Neither setting substitutes for the verifier. No browser or M3 service
-token should be supplied to M2 until Herman approves that interface.
+Herman's EIE-48 authentication direction uses `X-Service-Token`, configured on M2 as
+`M2_M3_SERVICE_TOKEN`. Conflict previews and cancellation commands also require the
+technician's current D session in `Authorization: Bearer`. M2 verifies it through D
+`/auth/me`, requires the `technician` role and does not persist the session. M2 relies
+on M3 to verify that technician's assignment to the ticket, room and repair window;
+this binding still needs Ayman's agreement. M2 independently requires matching active
+`M3_REPAIR/{ticket_id}` protection in M1 before releasing its own restriction.
+Operation-status reads require only the M3 service token, allowing recovery after the
+technician's session expires. A missing M3 service token fails with 503
+`REPAIR_AUTHORIZATION_UNAVAILABLE`, even if the coordination secret is also missing.
+Configure `M2_COORDINATION_SECRET` privately for conflict tokens. Keep
+`M2_M1_REPAIR_CANCEL_SUPPORTED=false` until the deployed M1 version and full workflow
+are verified; this is the default. `create_app(repair_authorizer=...)` remains available
+for explicitly injected test verifiers. The M3 service token is refused on other M2
+routes. The proposed wire fields and abort behavior are not yet final.
 
 | Method and path | Proposed request and response |
 | --- | --- |
-| `GET /api/v1/repair-coordination/conflicts` | Query `room_id`, `starts_at`, optional `ends_at`, `limit`, `offset`. Returns affected application IDs, versions, states, approval attempt IDs, periods, total and `conflict_token`. |
-| `POST /api/v1/repair-coordination/cancellations/{operation_id}` | JSON `ticket_id`, `room_id`, `starts_at`, optional `ends_at`, `m3_restriction_id`, `applications` (ID, version, attempt ID), `conflict_token`, `reason`. Returns durable `pending` or `confirmed` and per-application results. |
+| `GET /api/v1/repair-coordination/conflicts` | Query required `ticket_id`, `room_id`, `starts_at`, optional `ends_at`, `limit`, `offset`. Returns affected application IDs, versions, states, approval attempt IDs, periods, total and a ticket-bound `conflict_token`. |
+| `POST /api/v1/repair-coordination/cancellations/{operation_id}` | JSON `ticket_id`, `room_id`, `starts_at`, optional `ends_at`, `m3_restriction_id`, `applications` (ID, version, attempt ID), `conflict_token`, `reason`. Returns durable `pending` or `confirmed`, the ticket and protected window, creation and confirmation times, and per-application results. |
 | `GET /api/v1/repair-coordination/cancellations/{operation_id}` | Returns the same durable result after a lost response or restart. |
 
 The POST requires an active matching M3 restriction in M1's preview, a fresh
@@ -174,9 +181,9 @@ restriction with reason `M2_REPAIR_CANCELLED`. An uncertain release remains
 pending; the background worker retries only while M3 protection remains
 visible. The normal expiry worker does not complete repair cancellations.
 The operation is idempotent for an identical payload and rejects changed
-payloads under the same ID. This local design needs Natalia/Ayman's final
-field and response review, Herman's authorization contract, and a decision
-on operation retention before an end-to-end M3 integration is claimed.
+payloads under the same ID. This local design still needs Natalia/Ayman's final
+field and response review, plus operation-retention and repair-abort decisions,
+before an end-to-end M3 integration is claimed.
 The [7 December consumer-review proposal](docs/repair-coordination-consumer-review.md)
 documents page-token checks, current response fields, errors and open decisions.
 

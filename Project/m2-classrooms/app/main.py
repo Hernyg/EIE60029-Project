@@ -17,11 +17,8 @@ from app.applications import ApplicationForbidden, ApplicationRequest
 from app.clients import DIdentity, M1Gateway, RoomPolicy, UnavailableRoomPolicy
 from app.deadlines import DEVELOPMENT_STAGE_DEADLINE, DeadlineCalculator
 from app.errors import Problem
-from app.repair_coordination import (
-    CancellationRequest,
-    RepairCoordination,
-    UnavailableRepairAuthorizer,
-)
+from app.repair_auth import COORDINATION_PREFIX, M3ServiceAuthorizer
+from app.repair_coordination import CancellationRequest, RepairCoordination
 from app.settings import Settings
 from app.store import applications
 from app.workflow import Workflow
@@ -153,9 +150,10 @@ def create_app(
         deadline_calculator if deadline_calculator is not None else DEVELOPMENT_STAGE_DEADLINE,
     )
 
+    m3_service = M3ServiceAuthorizer(identity, settings.m3_service_token.get_secret_value())
     repair = RepairCoordination(
         workflow,
-        repair_authorizer or UnavailableRepairAuthorizer(),
+        repair_authorizer or m3_service,
         settings.coordination_secret.get_secret_value(),
         settings.m1_repair_cancel_supported,
     )
@@ -197,6 +195,10 @@ def create_app(
 
     @app.middleware("http")
     async def no_cache(request: Request, call_next):
+        if not request.url.path.startswith(COORDINATION_PREFIX + "/") and (
+            m3_service.presents_service_token(request)
+        ):
+            return problem_response(403, "FORBIDDEN", "This service credential is not permitted.")
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -284,6 +286,7 @@ def create_app(
     @app.get("/api/v1/repair-coordination/conflicts")
     def repair_conflicts(
         request: Request,
+        ticket_id: Annotated[str, StringConstraints(min_length=1, max_length=64)],
         room_id: RoomId,
         starts_at: AwareDatetime,
         ends_at: AwareDatetime | None = None,
@@ -294,7 +297,14 @@ def create_app(
         if ends_at is not None and ends_at <= starts_at:
             raise Problem(422, "INVALID_REQUEST", "Invalid protected interval.")
         return repair.conflicts(
-            request, room_id, starts_at, ends_at, limit, offset, expected_conflict_token
+            request,
+            ticket_id,
+            room_id,
+            starts_at,
+            ends_at,
+            limit,
+            offset,
+            expected_conflict_token,
         )
 
     @app.post("/api/v1/repair-coordination/cancellations/{operation_id}")

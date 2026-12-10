@@ -21,14 +21,21 @@ from app.workflow import Workflow
 
 
 class RepairAuthorizer(Protocol):
-    def authorize(self, request: Request, *, ticket_id: str | None, room_id: str | None) -> str:
+    def authorize(self, request: Request, *, ticket_id: str, room_id: str) -> str:
         """Verify M3 service, repair ticket, acting user and scope; return canonical actor ID."""
+
+    def authorize_service(self, request: Request) -> str:
+        """Verify the M3 service for recovery reads without a user session."""
 
 
 class UnavailableRepairAuthorizer:
     def authorize(self, request, *, ticket_id, room_id):
+        self.authorize_service(request)
+
+    def authorize_service(self, request):
         raise Problem(
-            503, "REPAIR_AUTHORIZATION_UNAVAILABLE",
+            503,
+            "REPAIR_AUTHORIZATION_UNAVAILABLE",
             "Repair coordination authorization could not be verified.",
         )
 
@@ -75,11 +82,15 @@ class RepairCoordination:
         self.secret = secret.encode()
         self.release_supported = release_supported
 
-    def authorize(self, request, *, ticket_id=None, room_id=None):
+    def require_configured(self):
         if not self.secret:
             raise coordination_error(
                 "REPAIR_COORDINATION_UNAVAILABLE", "Repair coordination is not configured.", 503
             )
+
+    def authorize(self, request, *, ticket_id, room_id):
+        self.authorizer.authorize_service(request)
+        self.require_configured()
         actor_id = self.authorizer.authorize(request, ticket_id=ticket_id, room_id=room_id)
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 64:
             raise coordination_error(
@@ -114,7 +125,7 @@ class RepairCoordination:
             ),
         )
 
-    def snapshot(self, connection, room_id, starts_at, ends_at, *, lock=False):
+    def snapshot(self, connection, ticket_id, room_id, starts_at, ends_at, *, lock=False):
         query = select(applications).where(self.overlaps(room_id, starts_at, ends_at))
         query = query.order_by(applications.c.application_id)
         if lock:
@@ -123,13 +134,15 @@ class RepairCoordination:
         preview = self.workflow.gateway().preview(room_id, starts_at, ends_at)
         local_ids = {row["approval_attempt_id"] for row in rows}
         active_m2 = {
-            restriction.source_record_id for restriction in preview.restrictions
+            restriction.source_record_id
+            for restriction in preview.restrictions
             if restriction.source_module == "M2_APPROVAL"
         }
         if not active_m2.issubset(local_ids):
             raise coordination_error(
                 "CLASSROOM_RECONCILIATION_REQUIRED",
-                "An M1 classroom restriction is not reconciled with M2.", 503,
+                "An M1 classroom restriction is not reconciled with M2.",
+                503,
             )
         entries = [
             {
@@ -143,6 +156,7 @@ class RepairCoordination:
             for row in rows
         ]
         snapshot = {
+            "ticket_id": ticket_id,
             "room_id": room_id,
             "starts_at": starts_at.astimezone(UTC).isoformat(),
             "ends_at": ends_at.astimezone(UTC).isoformat() if ends_at else None,
@@ -155,12 +169,21 @@ class RepairCoordination:
         return rows, preview, token
 
     def conflicts(
-        self, request, room_id, starts_at, ends_at, limit, offset,
+        self,
+        request,
+        ticket_id,
+        room_id,
+        starts_at,
+        ends_at,
+        limit,
+        offset,
         expected_conflict_token=None,
     ):
-        self.authorize(request, room_id=room_id)
+        self.authorize(request, ticket_id=ticket_id, room_id=room_id)
         with self.workflow.engine.connect() as connection:
-            rows, _preview, token = self.snapshot(connection, room_id, starts_at, ends_at)
+            rows, _preview, token = self.snapshot(
+                connection, ticket_id, room_id, starts_at, ends_at
+            )
         if expected_conflict_token is not None and not hmac.compare_digest(
             expected_conflict_token.encode("utf-8"), token.encode("ascii")
         ):
@@ -176,11 +199,16 @@ class RepairCoordination:
                 "starts_at": row["starts_at"],
                 "ends_at": row["ends_at"],
             }
-            for row in rows[offset:offset + limit]
+            for row in rows[offset : offset + limit]
         ]
         return {
-            "room_id": room_id, "starts_at": starts_at, "ends_at": ends_at,
-            "items": items, "total": len(rows), "limit": limit, "offset": offset,
+            "room_id": room_id,
+            "starts_at": starts_at,
+            "ends_at": ends_at,
+            "items": items,
+            "total": len(rows),
+            "limit": limit,
+            "offset": offset,
             "conflict_token": token,
         }
 
@@ -189,7 +217,8 @@ class RepairCoordination:
         if not self.release_supported:
             raise coordination_error(
                 "M1_REPAIR_RELEASE_UNAVAILABLE",
-                "M1 has not confirmed support for M2_REPAIR_CANCELLED.", 503,
+                "M1 has not confirmed support for M2_REPAIR_CANCELLED.",
+                503,
             )
         canonical = payload.model_dump(mode="json")
         canonical["applications"].sort(key=lambda item: item["application_id"])
@@ -199,23 +228,30 @@ class RepairCoordination:
                 text("SELECT pg_advisory_xact_lock(hashtext(:operation_id))"),
                 {"operation_id": operation_id},
             )
-            existing = connection.execute(
-                select(repair_cancellations).where(
-                    repair_cancellations.c.operation_id == operation_id
-                ).with_for_update()
-            ).mappings().one_or_none()
+            existing = (
+                connection.execute(
+                    select(repair_cancellations)
+                    .where(repair_cancellations.c.operation_id == operation_id)
+                    .with_for_update()
+                )
+                .mappings()
+                .one_or_none()
+            )
             if existing is not None:
                 if existing["actor_id"] != actor_id:
-                    raise coordination_error(
-                        "OPERATION_NOT_FOUND", "Operation not found.", 404
-                    )
+                    raise coordination_error("OPERATION_NOT_FOUND", "Operation not found.", 404)
                 if existing["payload_hash"] != payload_hash:
                     raise coordination_error(
                         "OPERATION_MISMATCH", "This operation ID has another request."
                     )
             else:
                 rows, preview, token = self.snapshot(
-                    connection, payload.room_id, payload.starts_at, payload.ends_at, lock=True
+                    connection,
+                    payload.ticket_id,
+                    payload.room_id,
+                    payload.starts_at,
+                    payload.ends_at,
+                    lock=True,
                 )
                 if not self.protection_covers(
                     preview, payload.m3_restriction_id, payload.starts_at, payload.ends_at
@@ -246,56 +282,78 @@ class RepairCoordination:
                         "An application already has a terminal operation in progress.",
                     )
                 now = self.workflow.clock()
-                connection.execute(insert(repair_cancellations).values(
-                    operation_id=operation_id, payload_hash=payload_hash,
-                    ticket_id=payload.ticket_id, room_id=payload.room_id,
-                    starts_at=payload.starts_at, ends_at=payload.ends_at,
-                    m3_restriction_id=payload.m3_restriction_id, reason=payload.reason,
-                    actor_id=actor_id, status="pending", created_at=now,
-                ))
+                connection.execute(
+                    insert(repair_cancellations).values(
+                        operation_id=operation_id,
+                        payload_hash=payload_hash,
+                        ticket_id=payload.ticket_id,
+                        room_id=payload.room_id,
+                        starts_at=payload.starts_at,
+                        ends_at=payload.ends_at,
+                        m3_restriction_id=payload.m3_restriction_id,
+                        reason=payload.reason,
+                        actor_id=actor_id,
+                        status="pending",
+                        created_at=now,
+                    )
+                )
                 for row in rows:
                     repository = Repository(connection, now, actor_id, row)
                     repository.change(
-                        pending_action="repair_cancelled", action_actor_id=actor_id,
+                        pending_action="repair_cancelled",
+                        action_actor_id=actor_id,
                         action_reason=payload.reason,
                     )
-                    repository.audit(
-                        "repair_cancellation_requested", row["status"], payload.reason
+                    repository.audit("repair_cancellation_requested", row["status"], payload.reason)
+                    connection.execute(
+                        insert(repair_cancellation_items).values(
+                            operation_id=operation_id,
+                            application_id=row["application_id"],
+                            expected_version=row["version"],
+                            approval_attempt_id=row["approval_attempt_id"],
+                            status="pending",
+                        )
                     )
-                    connection.execute(insert(repair_cancellation_items).values(
-                        operation_id=operation_id, application_id=row["application_id"],
-                        expected_version=row["version"],
-                        approval_attempt_id=row["approval_attempt_id"], status="pending",
-                    ))
         return self.resume(operation_id)
 
     def resume(self, operation_id):
         if not self.release_supported:
             raise coordination_error(
                 "M1_REPAIR_RELEASE_UNAVAILABLE",
-                "M1 has not confirmed support for M2_REPAIR_CANCELLED.", 503,
+                "M1 has not confirmed support for M2_REPAIR_CANCELLED.",
+                503,
             )
         with self.workflow.engine.connect() as connection:
-            items = connection.execute(
-                select(repair_cancellation_items).where(
-                    repair_cancellation_items.c.operation_id == operation_id,
-                    repair_cancellation_items.c.status == "pending",
+            items = (
+                connection.execute(
+                    select(repair_cancellation_items).where(
+                        repair_cancellation_items.c.operation_id == operation_id,
+                        repair_cancellation_items.c.status == "pending",
+                    )
                 )
-            ).mappings().all()
+                .mappings()
+                .all()
+            )
         for item in items:
             try:
                 with self.workflow.engine.connect() as connection:
-                    operation = connection.execute(
-                        select(repair_cancellations).where(
-                            repair_cancellations.c.operation_id == operation_id
+                    operation = (
+                        connection.execute(
+                            select(repair_cancellations).where(
+                                repair_cancellations.c.operation_id == operation_id
+                            )
                         )
-                    ).mappings().one()
+                        .mappings()
+                        .one()
+                    )
                 preview = self.workflow.gateway().preview(
                     operation["room_id"], operation["starts_at"], operation["ends_at"]
                 )
                 if not self.protection_covers(
-                    preview, operation["m3_restriction_id"],
-                    operation["starts_at"], operation["ends_at"],
+                    preview,
+                    operation["m3_restriction_id"],
+                    operation["starts_at"],
+                    operation["ends_at"],
                 ):
                     break
                 self.workflow.finish_terminal(item["application_id"], "repair_cancelled")
@@ -312,7 +370,9 @@ class RepairCoordination:
                 )
         with self.workflow.engine.begin() as connection:
             remaining = connection.scalar(
-                select(func.count()).select_from(repair_cancellation_items).where(
+                select(func.count())
+                .select_from(repair_cancellation_items)
+                .where(
                     repair_cancellation_items.c.operation_id == operation_id,
                     repair_cancellation_items.c.status == "pending",
                 )
@@ -337,13 +397,15 @@ class RepairCoordination:
                 repair_cancellations.c.operation_id, repair_cancellations.c.created_at
             ).where(repair_cancellations.c.status == "pending")
             if after is not None:
-                query = query.where(or_(
-                    repair_cancellations.c.created_at > after[1],
-                    and_(
-                        repair_cancellations.c.created_at == after[1],
-                        repair_cancellations.c.operation_id > after[0],
-                    ),
-                ))
+                query = query.where(
+                    or_(
+                        repair_cancellations.c.created_at > after[1],
+                        and_(
+                            repair_cancellations.c.created_at == after[1],
+                            repair_cancellations.c.operation_id > after[0],
+                        ),
+                    )
+                )
             query = query.order_by(
                 repair_cancellations.c.created_at, repair_cancellations.c.operation_id
             ).limit(100)
@@ -361,21 +423,40 @@ class RepairCoordination:
 
     def result(self, operation_id):
         with self.workflow.engine.connect() as connection:
-            operation = connection.execute(
-                select(repair_cancellations).where(
-                    repair_cancellations.c.operation_id == operation_id
+            operation = (
+                connection.execute(
+                    select(repair_cancellations).where(
+                        repair_cancellations.c.operation_id == operation_id
+                    )
                 )
-            ).mappings().one_or_none()
+                .mappings()
+                .one_or_none()
+            )
             if operation is None:
                 raise coordination_error("OPERATION_NOT_FOUND", "Operation not found.", 404)
-            items = connection.execute(
-                select(repair_cancellation_items).where(
-                    repair_cancellation_items.c.operation_id == operation_id
-                ).order_by(repair_cancellation_items.c.application_id)
-            ).mappings().all()
+            items = (
+                connection.execute(
+                    select(repair_cancellation_items)
+                    .where(repair_cancellation_items.c.operation_id == operation_id)
+                    .order_by(repair_cancellation_items.c.application_id)
+                )
+                .mappings()
+                .all()
+            )
+
+        def utc(value):
+            return value.astimezone(UTC) if value is not None else None
+
         return {
-            "operation_id": operation_id, "status": operation["status"],
-            "room_id": operation["room_id"], "ticket_id": operation["ticket_id"],
+            "operation_id": operation_id,
+            "status": operation["status"],
+            "room_id": operation["room_id"],
+            "ticket_id": operation["ticket_id"],
+            "m3_restriction_id": operation["m3_restriction_id"],
+            "starts_at": utc(operation["starts_at"]),
+            "ends_at": utc(operation["ends_at"]),
+            "created_at": utc(operation["created_at"]),
+            "confirmed_at": utc(operation["confirmed_at"]),
             "items": [
                 {
                     "application_id": item["application_id"],
@@ -387,13 +468,6 @@ class RepairCoordination:
         }
 
     def get(self, request, operation_id):
-        self.authorize(request)
-        with self.workflow.engine.connect() as connection:
-            operation = connection.execute(
-                select(repair_cancellations.c.ticket_id, repair_cancellations.c.room_id)
-                .where(repair_cancellations.c.operation_id == operation_id)
-            ).one_or_none()
-        if operation is None:
-            raise coordination_error("OPERATION_NOT_FOUND", "Operation not found.", 404)
-        self.authorize(request, ticket_id=operation.ticket_id, room_id=operation.room_id)
+        self.authorizer.authorize_service(request)
+        self.require_configured()
         return self.result(operation_id)
