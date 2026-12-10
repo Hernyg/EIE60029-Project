@@ -53,12 +53,13 @@ RFC 3339 start/end values with offsets.
 | Method and path | Request and behavior |
 | --- | --- |
 | `POST /api/v1/applications` | `room_id`, `starts_at`, `ends_at`, `purpose`. Create at level 1. |
-| `GET /api/v1/applications` | List own applications. `room_id` and `stage` together select an authorized approval queue, excluding the applicant's own submissions. Supports `limit` and `offset`. |
-| `GET /api/v1/applications/{id}` | Read your own application or one awaiting your scoped decision. |
-| `GET /api/v1/applications/{id}/events` | Paginated history for the applicant or a current, room-scoped approver of its pending stage. |
+| `GET /api/v1/applications` | List own applications. `room_id` and `stage` together select an authorized approval queue, excluding the applicant's own submissions. Adding `include_completed=true` returns that room's history for the stage: applications, pending or completed, with a verified snapshot requiring that stage (same newest-first order; current authority is checked for every returned item, and a revoked approver gets 403). Supports `limit` and `offset`. |
+| `GET /api/v1/applications/{id}` | Read your own application, or any application (pending or completed) for which you hold a current assignment for one of its required stages. |
+| `PUT /api/v1/applications/{id}` | Applicant-only edit of a pending request: `room_id`, `starts_at`, `ends_at`, `purpose` and required `expected_version`. A room or time change restarts approval at stage 1 with the current policy and a new deadline; a purpose-only change keeps the stage and deadline. Refused (409) once a final approval attempt or terminal action exists. |
+| `GET /api/v1/applications/{id}/events` | Paginated history under the same read rule as details. |
 | `POST /api/v1/applications/{id}/approve` | JSON with the expected `stage` (1 or 2). Final approval requires confirmation of the M1 restriction. |
 | `POST /api/v1/applications/{id}/reject` | JSON with expected `stage` and a nonblank `reason`. |
-| `POST /api/v1/applications/{id}/withdraw` | Applicant-only request. The current policy provider must explicitly permit it. |
+| `POST /api/v1/applications/{id}/withdraw` | Applicant-only request for a pending application or an approved booking before it starts (`409 BOOKING_STARTED` from the start time). The current policy provider must explicitly permit it. |
 
 M1 conflicts return 409 with the producer's conflict code. An uncertain restriction
 write returns 503 unless M1 confirms exactly the attempted restriction via status
@@ -102,21 +103,26 @@ has been invented. M2 needs Herman to publish:
 - Failure, caching and retry semantics. An unavailable or incomplete answer
   cannot be treated as an ordinary non-working day or as permission to expire.
 
-Application versions are already checked under a row lock for decisions, and
-earlier decisions remain in append-only application events. An edit endpoint,
-editable fields, edit authorization, and old/new field audit details remain
-disabled pending the EIE-71 lifecycle decisions. Withdrawal still requires an
+Application versions are checked under a row lock for decisions and edits, and
+earlier decisions remain in append-only application events (`edited` or
+`edited_restarted`; old/new field values are not yet recorded). Approver read
+access is checked against D's live assignment on each request, so a revoked
+assignment removes access to the queue, details and history. Each transition
+re-reads the clock after the authority check; a stage that expired meanwhile is
+recorded as expired and does not advance or start a new deadline. Withdrawal still requires an
 explicit injected `RoomPolicy.can_withdraw` decision; the default policy fails
 closed. When an M1 release is uncertain, M2 retains
 `pending_action=withdrawn` and retries the source-specific release before
-recording withdrawal as complete. No new withdrawal window has been enabled.
+recording withdrawal as complete. An approved booking can be withdrawn only
+before its start time, re-checked after the policy call; an intent recorded before
+the start is still completed by retry or the sweep afterwards.
 An applicant with the same authorized withdrawal intent may retry with the
 original `expected_version` after an uncertain M1 response; M2 does not create
 a second intent or audit event. M1's documented DELETE returns 204 and leaves
 a release tombstone even when its source key did not exist. This fences a late
 approval write and confirms either no hold or release of that attempt. A
 timeout, unknown GET result or unconfirmed DELETE keeps withdrawal pending.
-There is no edit endpoint; an unconfirmed M1 attempt therefore cannot be edited.
+An application with an unconfirmed M1 attempt cannot be edited; withdraw it instead.
 
 Revision 0004 adds a nullable `required_stages` array with a constraint allowing only
 `[1]` or `[1, 2]` for known snapshots. It does not assign stages to pre-existing rows:
@@ -125,8 +131,10 @@ Approval and rejection of such rows return `503 APPROVAL_STAGES_UNAVAILABLE` aft
 authorization and version checks. Existing expiry and authorized withdrawal remain
 available, including M1 release recovery. A verified migration or explicit review of
 historical records is needed before those rows can receive further decisions. M2 does
-not refresh a stored stage count when a room policy changes; any additional handling
-of pending applications after a policy change still needs team agreement.
+not disclose those rows to approvers through the queue, details, or history; the applicant
+can still read their own record. M2 does not refresh a stored stage count when a room
+policy changes; any additional handling of pending applications after a policy change
+still needs team agreement.
 
 ## Integration limits
 
@@ -261,10 +269,13 @@ It does not request a token from the user or store a bearer credential.
 
 The reusable `mountClassroomApplications(root, { request, roomRequest })` controller
 accepts an authenticated `request(path, options)` function and calls M2's real
-create, list, detail and events endpoints. `roomRequest` calls D's room catalogue.
+create, list, detail and events endpoints, and exposes client calls for edit and
+withdrawal, and an approver room-history call. `roomRequest` calls D's room catalogue. Entered times are campus time
+(Asia/Shanghai) whatever the device time zone, and displayed times are labelled
+Shanghai time.
 An approved D same-origin proxy can supply these functions after its contract exists.
 The controller handles 401, 403, 409, stale-version, 422 and 503 responses. It does
-not expose withdrawal or editing controls while their lifecycle policy is under review.
+not yet render withdrawal or editing controls.
 It offers retry controls after failed overview, detail or history requests and
 shows room-specific validation messages when M2 supplies them.
 Run `node --test tests/room-picker.test.mjs tests/classroom-applications.test.mjs`

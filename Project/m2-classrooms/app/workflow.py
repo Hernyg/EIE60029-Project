@@ -2,7 +2,7 @@ import logging
 from dataclasses import replace
 from uuid import uuid4
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import any_, func, literal, or_, select
 
 from app.applications import ApplicationForbidden, ApplicationService, ClassroomApplication
 from app.deadlines import DEVELOPMENT_STAGE_DEADLINE, DeadlineCalculator
@@ -24,6 +24,11 @@ def not_found():
 
 def conflict(message):
     return Problem(409, "INVALID_TRANSITION", message)
+
+
+class StageExpired(Problem):
+    def __init__(self):
+        super().__init__(409, "INVALID_TRANSITION", "The approval stage expired.")
 
 
 def require_version(row, expected_version):
@@ -117,30 +122,29 @@ class Workflow:
             self.gateway().check_repairs(request)
             return repository.row
 
+    def can_read(self, actor, row):
+        """Applicants, and approvers currently assigned to any stage the request requires."""
+        if row["applicant_id"] == actor.id:
+            return True
+        stages = row["required_stages"]
+        if stages not in ([1], [1, 2]):
+            # Historical rows have no verified approval scope.
+            return False
+        # D answers from the live assignment, so revocation removes access immediately.
+        return any(self.policy.can_decide(actor, row["room_id"], stage) is True for stage in stages)
+
     def get(self, actor, application_id):
         with self.engine.connect() as connection:
             row = fetch(connection, application_id)
-        if row is None:
+        if row is None or not self.can_read(actor, row):
             raise not_found()
-        if row["applicant_id"] == actor.id:
-            return row
-        if row["status"] in PENDING:
-            stage = PENDING.index(row["status"]) + 1
-            if self.policy.can_decide(actor, row["room_id"], stage) is True:
-                return row
-        raise not_found()
+        return row
 
     def history(self, actor, application_id, limit, offset):
         with self.engine.connect() as connection:
             application = fetch(connection, application_id)
-            if application is None:
+            if application is None or not self.can_read(actor, application):
                 raise not_found()
-            if application["applicant_id"] != actor.id:
-                status = application["status"]
-                if status not in PENDING or not self.policy.can_decide(
-                    actor, application["room_id"], PENDING.index(status) + 1
-                ):
-                    raise not_found()
             scope = events.c.application_id == application_id
             items = (
                 connection.execute(
@@ -152,15 +156,19 @@ class Workflow:
             total = connection.scalar(select(func.count()).select_from(events).where(scope))
         return {"items": items, "total": total, "limit": limit, "offset": offset}
 
-    def list(self, actor, limit, offset, room_id, stage):
+    def list(self, actor, limit, offset, room_id, stage, include_completed=False):
         if room_id is None:
             visible = applications.c.applicant_id == actor.id
         else:
             if self.policy.can_decide(actor, room_id, stage) is not True:
                 raise ApplicationForbidden("The room's approval queue is unavailable to this user.")
+            # Unknown historical stages cannot establish approver read scope.
+            in_stage = literal(stage) == any_(applications.c.required_stages)
+            if not include_completed:
+                in_stage &= applications.c.status == PENDING[stage - 1]
             visible = (
                 (applications.c.room_id == room_id)
-                & (applications.c.status == PENDING[stage - 1])
+                & in_stage
                 & (applications.c.applicant_id != actor.id)
             )
         with self.engine.connect() as connection:
@@ -176,6 +184,14 @@ class Workflow:
                 .all()
             )
             total = connection.scalar(select(func.count()).select_from(applications).where(visible))
+        if room_id is not None:
+            for row in items:
+                # Recheck the requested stage for each item. Revocation during pagination
+                # fails the entire response rather than returning a partly authorized page.
+                if self.policy.can_decide(actor, row["room_id"], stage) is not True:
+                    raise ApplicationForbidden(
+                        "The room's approval queue is unavailable to this user."
+                    )
         return {"items": items, "total": total, "limit": limit, "offset": offset}
 
     def locked(self, connection, application_id, actor_id):
@@ -190,26 +206,48 @@ class Workflow:
             deadline_calculator=self.deadline_calculator,
         )
 
+    def require_open_stage(self, repository):
+        """Re-read the clock at the transition; authority checks may outlast the deadline."""
+        now = self.clock()
+        if now >= repository.row["stage_deadline"]:
+            raise StageExpired()
+        # The next stage's deadline and audit time start when the transition is recorded.
+        repository.now = now
+
+    def expire_after(self, application_id, error):
+        # The rejected transition rolled back; record the expiry the late decision observed.
+        try:
+            self.expire(application_id)
+        except Problem as deferred:
+            # A durable expiry intent remains for the sweep, e.g. while M1 is unavailable.
+            logger.warning("M2 expiry deferred for %s (%s)", application_id, deferred.code)
+        raise error
+
     def approve(self, actor, token, application_id, stage, expected_version=None):
         self.expire(application_id, actor=actor, stage=stage)
-        with self.engine.begin() as connection:
-            repository = self.locked(connection, application_id, actor.id)
-            application = self.decision_application(
-                repository, actor, stage, expected_version=expected_version
-            )
-            service = self.service(repository, actor, application)
-            final = service.is_final_approval(actor.id, application)
-            if not final:
-                if repository.row["approval_attempt_id"]:
-                    raise conflict("The stored stages conflict with a final approval attempt.")
-                service.apply_approval(actor.id, application, final=False)
-                return repository.row
+        try:
+            with self.engine.begin() as connection:
+                repository = self.locked(connection, application_id, actor.id)
+                application = self.decision_application(
+                    repository, actor, stage, expected_version=expected_version
+                )
+                service = self.service(repository, actor, application)
+                final = service.is_final_approval(actor.id, application)
+                if not final:
+                    if repository.row["approval_attempt_id"]:
+                        raise conflict("The stored stages conflict with a final approval attempt.")
+                    self.require_open_stage(repository)
+                    service.apply_approval(actor.id, application, final=False)
+                    return repository.row
 
-            if repository.row["approval_attempt_id"] is None:
-                repository.change(approval_attempt_id=uuid4().hex, attempt_actor_id=actor.id)
-                repository.audit("approval_attempt_started", application.status)
-            elif repository.row["attempt_actor_id"] != actor.id:
-                raise conflict("Another approver started the final approval attempt.")
+                self.require_open_stage(repository)
+                if repository.row["approval_attempt_id"] is None:
+                    repository.change(approval_attempt_id=uuid4().hex, attempt_actor_id=actor.id)
+                    repository.audit("approval_attempt_started", application.status)
+                elif repository.row["attempt_actor_id"] != actor.id:
+                    raise conflict("Another approver started the final approval attempt.")
+        except StageExpired as error:
+            self.expire_after(application_id, error)
 
         # Commit the attempt ID before any network write, then lock again to serialize it
         # against rejection, withdrawal, and the expiry worker.
@@ -264,8 +302,16 @@ class Workflow:
             rejected = self.service(repository, actor, application).rejection(
                 actor.id, application, reason
             )
-            if self.plan_terminal(repository, rejected):
-                return repository.row
+            try:
+                self.require_open_stage(repository)
+            except StageExpired as error:
+                failure = error
+            else:
+                if self.plan_terminal(repository, rejected):
+                    return repository.row
+                failure = None
+        if failure is not None:
+            self.expire_after(application_id, failure)
         return self.finish_terminal(application_id, "rejected")
 
     def withdraw(self, actor, application_id, expected_version=None):
@@ -285,9 +331,69 @@ class Workflow:
             if self.policy.can_withdraw(actor, application) is not True:
                 raise ApplicationForbidden("Withdrawal was not authorized.")
             require_withdrawal_version(repository.row, expected_version, actor.id)
+            replaying = (
+                repository.row["pending_action"] == "withdrawn"
+                and repository.row["action_actor_id"] == actor.id
+            )
+            if application.status == "approved" and not replaying:
+                # Re-read the clock after D's check. A stored intent may finish after the start.
+                repository.now = self.clock()
+                if repository.now >= application.starts_at:
+                    raise Problem(
+                        409,
+                        "BOOKING_STARTED",
+                        "The booking has started and can no longer be withdrawn.",
+                    )
             if self.plan_terminal(repository, replace(application, status="withdrawn")):
                 return repository.row
         return self.finish_terminal(application_id, "withdrawn")
+
+    def edit(self, actor, token, application_id, request, expected_version):
+        self.expire(application_id, actor=actor)
+        try:
+            with self.engine.begin() as connection:
+                repository = self.locked(connection, application_id, actor.id)
+                row = repository.row
+                if row["applicant_id"] != actor.id:
+                    raise not_found()
+                require_version(row, expected_version)
+                if row["status"] not in PENDING:
+                    raise conflict("Only pending applications can be edited.")
+                if row["pending_action"] is not None or row["approval_attempt_id"] is not None:
+                    # An M1 hold may exist for the current room and time; withdraw instead.
+                    raise conflict("A final approval or terminal action is in progress.")
+                identity = ScopedIdentity(actor, self.policy, request)
+                if not identity.is_teacher_authorized(actor.id, request.room_id):
+                    raise ApplicationForbidden("User is not authorized to edit this application.")
+                restart = (request.room_id, request.starts_at, request.ends_at) != (
+                    row["room_id"],
+                    row["starts_at"],
+                    row["ends_at"],
+                )
+                if not restart and request.purpose == row["purpose"]:
+                    return row
+                values = {"purpose": request.purpose}
+                if restart:
+                    # A room or time change is a new request: current policy, stage 1.
+                    levels = identity.approval_levels(request.room_id)
+                    self.identity.check_room(token, request)
+                    self.gateway().check_repairs(request)
+                    self.require_open_stage(repository)
+                    values.update(
+                        room_id=request.room_id,
+                        starts_at=request.starts_at,
+                        ends_at=request.ends_at,
+                        status=PENDING[0],
+                        required_stages=list(range(1, levels + 1)),
+                        stage_deadline=repository.stage_deadline(),
+                    )
+                else:
+                    self.require_open_stage(repository)
+                repository.change(**values)
+                repository.audit("edited_restarted" if restart else "edited", row["status"])
+                return repository.row
+        except StageExpired as error:
+            self.expire_after(application_id, error)
 
     @staticmethod
     def plan_terminal(repository, result):

@@ -33,32 +33,70 @@ export function applicationStatusTone(application) {
   return "neutral";
 }
 
-export function applicationPayload(form) {
-  const values = new FormData(form);
+// Classroom times are campus times, independent of the device's time-zone setting.
+export const CAMPUS_TIME_ZONE = "Asia/Shanghai";
+export const CAMPUS_TIME_LABEL = "Shanghai time";
+
+const campusParts = new Intl.DateTimeFormat("en-US", {
+  timeZone: CAMPUS_TIME_ZONE,
+  hourCycle: "h23",
+  year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit",
+});
+
+function campusWallClock(instant) {
+  const parts = Object.fromEntries(
+    campusParts.formatToParts(new Date(instant)).map(({ type, value }) => [type, Number(value)]),
+  );
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+}
+
+export function campusTimeToIso(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(value));
+  if (!match) return null;
+  const [year, month, day, hour, minute, second] = match.slice(1).map((part) => Number(part || 0));
+  const wallClock = Date.UTC(year, month - 1, day, hour, minute, second);
+  const fields = new Date(wallClock);
+  if (fields.getUTCFullYear() !== year || fields.getUTCMonth() !== month - 1
+    || fields.getUTCDate() !== day || fields.getUTCHours() !== hour
+    || fields.getUTCMinutes() !== minute || fields.getUTCSeconds() !== second) {
+    return null;
+  }
+  // Resolve the campus offset at that wall-clock time, then confirm the round trip.
+  let instant = wallClock - (campusWallClock(wallClock) - wallClock);
+  instant = wallClock - (campusWallClock(instant) - instant);
+  if (campusWallClock(instant) !== wallClock) return null;
+  return new Date(instant).toISOString();
+}
+
+export function formatCampusTime(value) {
+  return `${new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium", timeStyle: "short", timeZone: CAMPUS_TIME_ZONE,
+  }).format(new Date(value))} ${CAMPUS_TIME_LABEL}`;
+}
+
+export function applicationPayloadFromValues(values) {
   const roomId = String(values.get("room_id") || "").trim();
   const purpose = String(values.get("purpose") || "").trim();
   const startInput = String(values.get("starts_at") || "");
   const endInput = String(values.get("ends_at") || "");
-  const startsAt = new Date(startInput);
-  const endsAt = new Date(endInput);
+  const startsAt = campusTimeToIso(startInput);
+  const endsAt = campusTimeToIso(endInput);
 
   const invalid = (field, message) => Object.assign(new Error(message), { field });
   if (!roomId) throw invalid("room_id", "Choose a classroom.");
-  if (!startInput || Number.isNaN(startsAt.getTime())) {
-    throw invalid("starts_at", "Enter a valid start date and time.");
+  if (!startsAt) throw invalid("starts_at", "Enter a valid start date and time.");
+  if (!endsAt) throw invalid("ends_at", "Enter a valid end date and time.");
+  if (Date.parse(endsAt) <= Date.parse(startsAt)) {
+    throw invalid("ends_at", "End time must be after start time.");
   }
-  if (!endInput || Number.isNaN(endsAt.getTime())) {
-    throw invalid("ends_at", "Enter a valid end date and time.");
-  }
-  if (endsAt <= startsAt) throw invalid("ends_at", "End time must be after start time.");
   if (!purpose) throw invalid("purpose", "Describe the purpose of the booking.");
 
-  return {
-    room_id: roomId,
-    starts_at: startsAt.toISOString(),
-    ends_at: endsAt.toISOString(),
-    purpose,
-  };
+  return { room_id: roomId, starts_at: startsAt, ends_at: endsAt, purpose };
+}
+
+export function applicationPayload(form) {
+  return applicationPayloadFromValues(new FormData(form));
 }
 
 export function applicationClient(request) {
@@ -88,7 +126,9 @@ export function applicationClient(request) {
       throw new Error("This application changed. Refresh its details before continuing.");
     }
     if (response.status === 409) {
-      throw new Error(code === "ROOM_UNDER_REPAIR"
+      throw new Error(code === "BOOKING_STARTED"
+        ? "This booking has already started and can no longer be withdrawn."
+        : code === "ROOM_UNDER_REPAIR"
         ? "This room is under repair for the selected time."
         : code === "INVALID_TRANSITION"
           ? "This application is no longer awaiting that decision. Refresh its details."
@@ -120,6 +160,21 @@ export function applicationClient(request) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+    // Changing the room or time restarts approval at stage 1.
+    edit: (id, payload, expectedVersion) => read(
+      `/api/v1/applications/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, expected_version: expectedVersion }),
+      }
+    ),
+    withdraw: (id, expectedVersion) => read(
+      `/api/v1/applications/${encodeURIComponent(id)}/withdraw`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expected_version: expectedVersion }),
+      }
+    ),
     list: (offset) => read(`/api/v1/applications?limit=20&offset=${offset}`),
     detail: (id) => read(`/api/v1/applications/${encodeURIComponent(id)}`),
     events: (id, offset) => read(
@@ -128,6 +183,12 @@ export function applicationClient(request) {
     queue: (roomId, stage, offset) => read(
       `/api/v1/applications?${new URLSearchParams({
         room_id: roomId, stage: String(stage), limit: "20", offset: String(offset),
+      })}`
+    ),
+    roomHistory: (roomId, stage, offset) => read(
+      `/api/v1/applications?${new URLSearchParams({
+        room_id: roomId, stage: String(stage), include_completed: "true",
+        limit: "20", offset: String(offset),
       })}`
     ),
     approve: (id, stage, expectedVersion) => read(
@@ -154,11 +215,7 @@ function paragraph(document, text, className) {
   return node;
 }
 
-function formatTime(value) {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium", timeStyle: "short",
-  }).format(new Date(value));
-}
+const formatTime = formatCampusTime;
 
 export function mountClassroomApplications(root, { request, roomRequest } = {}) {
   const form = root.querySelector("#application-form");

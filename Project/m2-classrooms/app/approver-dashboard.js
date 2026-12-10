@@ -1,5 +1,5 @@
 import {
-  applicationClient, applicationStatusLabel, applicationStatusTone,
+  applicationClient, applicationStatusLabel, applicationStatusTone, formatCampusTime,
 } from "./classroom-applications.js";
 import { mountRoomPicker } from "./room-picker.js";
 
@@ -10,11 +10,7 @@ function textNode(document, tag, text, className) {
   return node;
 }
 
-function formatTime(value) {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium", timeStyle: "short",
-  }).format(new Date(value));
-}
+const formatTime = formatCampusTime;
 
 function stageOf(application) {
   if (application.status === "pending_level_1") return 1;
