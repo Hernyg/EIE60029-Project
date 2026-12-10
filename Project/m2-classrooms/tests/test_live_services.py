@@ -9,6 +9,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.clients import ApprovalSnapshot
 from app.main import create_app
 from app.settings import Settings
 
@@ -21,11 +22,11 @@ class SyntheticRoomPolicy:
     def can_submit(self, actor, request):
         return actor.id == "user-teacher" and request.room_id == ROOM
 
-    def can_decide(self, actor, room_id, stage):
+    def can_decide(self, actor, token, room_id, stage):
         return actor.id == "user-admin" and room_id == ROOM and stage == 1
 
-    def approval_levels(self, actor, room_id):
-        return 1
+    def approval_snapshot(self, room_id):
+        return ApprovalSnapshot(room_id=room_id, policy_revision=1, required_stages=[1])
 
     def can_withdraw(self, actor, application):
         return actor.id == "user-teacher" and application.room_id == ROOM

@@ -7,9 +7,11 @@ references in its own PostgreSQL schema. Pending applications hold no seats. Aft
 required stage is approved, M2 uses M1's atomic `reject` conflict mode to protect the room
 without displacing seat bookings.
 
-For new applications, M2 snapshots the verified required approval stages at submission
-(`[1]` or `[1, 2]`) and checks the approver's current room- or campus-scoped authority
-before each decision. The default D policy boundary remains unavailable and fails closed.
+For new applications, M2 snapshots the verified required approval stages (`[1]` or
+`[1, 2]`) and D's per-room `policy_revision` at submission or a room/time edit. It
+checks the approver's current room- or campus-scoped authority before each decision.
+Without `M2_D_SERVICE_TOKEN`, the default D policy boundary remains unavailable
+and fails closed.
 
 ## Run locally
 
@@ -36,14 +38,17 @@ and runtime users, set `M2_MIGRATION_DATABASE_URL` and grant the runtime user sc
 usage, select/insert/update on `m2.applications`, insert on `m2.application_events`
 and usage on its ID sequence.
 
-D's current public API supplies bearer session validation, roles, the password-change
-flag and the room catalogue. It does not supply room-scoped teacher eligibility,
-current approver assignments, level counts or withdrawal authorization. A deployment
-can compose the app with an authorized implementation through `create_app(policy=...)`
-using the `RoomPolicy` protocol in `app/clients.py`. The default returns 503 for
-policy-dependent actions. A generic administrator role grants no approval privilege.
-Self-decisions are refused while that policy remains unconfirmed. The tests use
-explicit synthetic room assignments to exercise the workflow.
+When running D from Herman's unmerged EIE-69 branch, set `M2_D_SERVICE_TOKEN`
+on the M2 server to the same secret D receives as `D_M2_SERVICE_TOKEN` (at least
+32 characters). M2 sends it only as `X-Service-Token` to D's approval-policy and
+approval-authority endpoints. Authority requests also forward the current user's
+D bearer session. Neither credential is stored in application records or sent to
+the browser. Without the token, M2 returns 503 for policy-dependent actions.
+Production use also requires D's same-origin browser relay, the approved working-day
+calendar provider and a production deadline calculator; the built-in elapsed-hour
+calculator is development-only. The `create_app(policy=...)` injection remains for
+isolated tests. A generic administrator role grants no approval privilege, and
+self-decisions are refused.
 
 ## HTTP endpoints
 
@@ -127,6 +132,10 @@ An application with an unconfirmed M1 attempt cannot be edited; withdraw it inst
 Revision 0004 adds a nullable `required_stages` array with a constraint allowing only
 `[1]` or `[1, 2]` for known snapshots. It does not assign stages to pre-existing rows:
 their values remain `NULL` because their original room policies were not recorded.
+Revision 0005 adds nullable positive `policy_revision` without backfilling history.
+Known-stage legacy rows with a NULL revision keep their stored stages; rows without
+verified stages still fail closed for approver reads and decisions. A later room-policy
+change does not rewrite an existing application's snapshot.
 Approval and rejection of such rows return `503 APPROVAL_STAGES_UNAVAILABLE` after
 authorization and version checks. Existing expiry and authorized withdrawal remain
 available, including M1 release recovery. A verified migration or explicit review of

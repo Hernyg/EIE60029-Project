@@ -8,6 +8,7 @@ from app.applications import (
     ApplicationRequest,
     ApplicationService,
 )
+from app.clients import ApprovalSnapshot
 
 
 class FakeIdentity:
@@ -209,6 +210,9 @@ def test_room_admin_approval_moves_to_second_level():
         def approval_levels(self, room_id):
             return 2
 
+        def approval_snapshot(self, room_id):
+            return ApprovalSnapshot(room_id=room_id, policy_revision=1, required_stages=[1, 2])
+
     repository = RecordingRepository()
     service = ApplicationService(
         repository=repository,
@@ -251,6 +255,9 @@ def test_room_admin_cannot_approve_second_level():
     class FakeTwoLevelPolicy:
         def approval_levels(self, room_id):
             return 2
+
+        def approval_snapshot(self, room_id):
+            return ApprovalSnapshot(room_id=room_id, policy_revision=1, required_stages=[1, 2])
 
     repository = RecordingRepository()
     service = ApplicationService(
@@ -300,6 +307,9 @@ def test_campus_admin_can_reject_second_level_application():
     class FakeTwoLevelPolicy:
         def approval_levels(self, room_id):
             return 2
+
+        def approval_snapshot(self, room_id):
+            return ApprovalSnapshot(room_id=room_id, policy_revision=1, required_stages=[1, 2])
 
     repository = RecordingRepository()
     service = ApplicationService(
@@ -380,6 +390,9 @@ def test_final_approval_fails_when_m1_is_unavailable():
         def approval_levels(self, room_id):
             return 1
 
+        def approval_snapshot(self, room_id):
+            return ApprovalSnapshot(room_id=room_id, policy_revision=1, required_stages=[1])
+
     class FailingM1Gateway:
         def __init__(self):
             self.calls = 0
@@ -433,6 +446,9 @@ def test_one_level_final_approval_succeeds_after_m1_confirmation():
     class FakeOneLevelPolicy:
         def approval_levels(self, room_id):
             return 1
+
+        def approval_snapshot(self, room_id):
+            return ApprovalSnapshot(room_id=room_id, policy_revision=1, required_stages=[1])
 
     class SuccessfulM1Gateway:
         def __init__(self):
@@ -490,6 +506,9 @@ def test_two_level_final_approval_succeeds_after_m1_confirmation():
     class FakeTwoLevelPolicy:
         def approval_levels(self, room_id):
             return 2
+
+        def approval_snapshot(self, room_id):
+            return ApprovalSnapshot(room_id=room_id, policy_revision=1, required_stages=[1, 2])
 
     class SuccessfulM1Gateway:
         def __init__(self):

@@ -25,6 +25,7 @@ class ClassroomApplication:
     status: str = "pending_level_1"
     rejection_reason: str | None = None
     required_stages: list[int] | None = None
+    policy_revision: int | None = None
     application_id: str = field(default_factory=lambda: uuid4().hex)
 
 
@@ -52,11 +53,18 @@ class ApplicationService:
             raise ValueError("Application purpose must not be empty.")
 
         required_stages = None
+        policy_revision = None
         if self.approval_policy is not None:
-            levels = self.approval_policy.approval_levels(request.room_id)
-            if type(levels) is not int or levels not in (1, 2):
+            snapshot = self.approval_policy.approval_snapshot(request.room_id)
+            if (
+                snapshot.room_id != request.room_id
+                or snapshot.required_stages not in ([1], [1, 2])
+                or type(snapshot.policy_revision) is not int
+                or snapshot.policy_revision < 1
+            ):
                 raise ValueError("Invalid approval policy.")
-            required_stages = list(range(1, levels + 1))
+            required_stages = list(snapshot.required_stages)
+            policy_revision = snapshot.policy_revision
 
         application = ClassroomApplication(
             applicant_id=actor_id,
@@ -65,6 +73,7 @@ class ApplicationService:
             ends_at=request.ends_at,
             purpose=request.purpose,
             required_stages=required_stages,
+            policy_revision=policy_revision,
         )
 
         self.repository.save(application)

@@ -49,8 +49,8 @@ def require_withdrawal_version(row, expected_version, actor_id):
 
 
 class ScopedIdentity:
-    def __init__(self, actor, policy, application):
-        self.actor, self.policy, self.application = actor, policy, application
+    def __init__(self, actor, token, policy, application):
+        self.actor, self.token, self.policy, self.application = actor, token, policy, application
 
     def is_teacher_authorized(self, actor_id, room_id):
         return (
@@ -64,7 +64,7 @@ class ScopedIdentity:
         return (
             actor_id == self.actor.id
             and actor_id != self.application.applicant_id
-            and self.policy.can_decide(self.actor, room_id, stage) is True
+            and self.policy.can_decide(self.actor, self.token, room_id, stage) is True
         )
 
     def approval_levels(self, room_id):
@@ -83,10 +83,10 @@ class ScopedIdentity:
                     "The application's approval stages are inconsistent.",
                 )
             return len(stages)
-        levels = self.policy.approval_levels(self.actor, room_id)
-        if type(levels) is not int or levels not in (1, 2):
-            raise Problem(503, "ROOM_POLICY_UNAVAILABLE", "Invalid room approval policy.")
-        return levels
+        raise Problem(503, "ROOM_POLICY_UNAVAILABLE", "Approval stages were not snapshotted.")
+
+    def approval_snapshot(self, room_id):
+        return self.policy.approval_snapshot(room_id)
 
 
 class Workflow:
@@ -104,8 +104,8 @@ class Workflow:
         self.policy, self.gateway, self.timeout_actor_id = policy, gateway, timeout_actor_id
         self.deadline_calculator = deadline_calculator
 
-    def service(self, repository, actor, application):
-        identity = ScopedIdentity(actor, self.policy, application)
+    def service(self, repository, actor, token, application):
+        identity = ScopedIdentity(actor, token, self.policy, application)
         record_id = repository.row["approval_attempt_id"] if repository.row else None
         return ApplicationService(repository, identity, identity, self.gateway(record_id))
 
@@ -117,12 +117,12 @@ class Workflow:
                 actor.id,
                 deadline_calculator=self.deadline_calculator,
             )
-            self.service(repository, actor, request).submit(actor.id, request)
+            self.service(repository, actor, token, request).submit(actor.id, request)
             self.identity.check_room(token, request)
             self.gateway().check_repairs(request)
             return repository.row
 
-    def can_read(self, actor, row):
+    def can_read(self, actor, token, row):
         """Applicants, and approvers currently assigned to any stage the request requires."""
         if row["applicant_id"] == actor.id:
             return True
@@ -131,19 +131,21 @@ class Workflow:
             # Historical rows have no verified approval scope.
             return False
         # D answers from the live assignment, so revocation removes access immediately.
-        return any(self.policy.can_decide(actor, row["room_id"], stage) is True for stage in stages)
+        return any(
+            self.policy.can_decide(actor, token, row["room_id"], stage) is True for stage in stages
+        )
 
-    def get(self, actor, application_id):
+    def get(self, actor, token, application_id):
         with self.engine.connect() as connection:
             row = fetch(connection, application_id)
-        if row is None or not self.can_read(actor, row):
+        if row is None or not self.can_read(actor, token, row):
             raise not_found()
         return row
 
-    def history(self, actor, application_id, limit, offset):
+    def history(self, actor, token, application_id, limit, offset):
         with self.engine.connect() as connection:
             application = fetch(connection, application_id)
-            if application is None or not self.can_read(actor, application):
+            if application is None or not self.can_read(actor, token, application):
                 raise not_found()
             scope = events.c.application_id == application_id
             items = (
@@ -156,11 +158,11 @@ class Workflow:
             total = connection.scalar(select(func.count()).select_from(events).where(scope))
         return {"items": items, "total": total, "limit": limit, "offset": offset}
 
-    def list(self, actor, limit, offset, room_id, stage, include_completed=False):
+    def list(self, actor, token, limit, offset, room_id, stage, include_completed=False):
         if room_id is None:
             visible = applications.c.applicant_id == actor.id
         else:
-            if self.policy.can_decide(actor, room_id, stage) is not True:
+            if self.policy.can_decide(actor, token, room_id, stage) is not True:
                 raise ApplicationForbidden("The room's approval queue is unavailable to this user.")
             # Unknown historical stages cannot establish approver read scope.
             in_stage = literal(stage) == any_(applications.c.required_stages)
@@ -188,7 +190,7 @@ class Workflow:
             for row in items:
                 # Recheck the requested stage for each item. Revocation during pagination
                 # fails the entire response rather than returning a partly authorized page.
-                if self.policy.can_decide(actor, row["room_id"], stage) is not True:
+                if self.policy.can_decide(actor, token, row["room_id"], stage) is not True:
                     raise ApplicationForbidden(
                         "The room's approval queue is unavailable to this user."
                     )
@@ -224,14 +226,14 @@ class Workflow:
         raise error
 
     def approve(self, actor, token, application_id, stage, expected_version=None):
-        self.expire(application_id, actor=actor, stage=stage)
+        self.expire(application_id, actor=actor, token=token, stage=stage)
         try:
             with self.engine.begin() as connection:
                 repository = self.locked(connection, application_id, actor.id)
                 application = self.decision_application(
-                    repository, actor, stage, expected_version=expected_version
+                    repository, actor, token, stage, expected_version=expected_version
                 )
-                service = self.service(repository, actor, application)
+                service = self.service(repository, actor, token, application)
                 final = service.is_final_approval(actor.id, application)
                 if not final:
                     if repository.row["approval_attempt_id"]:
@@ -253,8 +255,8 @@ class Workflow:
         # against rejection, withdrawal, and the expiry worker.
         with self.engine.begin() as connection:
             repository = self.locked(connection, application_id, actor.id)
-            application = self.decision_application(repository, actor, stage)
-            service = self.service(repository, actor, application)
+            application = self.decision_application(repository, actor, token, stage)
+            service = self.service(repository, actor, token, application)
             if not service.is_final_approval(actor.id, application):
                 raise conflict("The stored stages conflict with a final approval attempt.")
             self.identity.check_room(token, application)
@@ -273,11 +275,13 @@ class Workflow:
                 return repository.row
         raise failure
 
-    def decision_application(self, repository, actor, stage, *, action=None, expected_version=None):
+    def decision_application(
+        self, repository, actor, token, stage, *, action=None, expected_version=None
+    ):
         row = repository.row
-        if not ScopedIdentity(actor, self.policy, to_application(row)).is_approver_authorized(
-            actor.id, row["room_id"], stage
-        ):
+        if not ScopedIdentity(
+            actor, token, self.policy, to_application(row)
+        ).is_approver_authorized(actor.id, row["room_id"], stage):
             raise ApplicationForbidden("User is not authorized to decide at this stage.")
         require_version(row, expected_version)
         if row["status"] != PENDING[stage - 1] or row["stage_deadline"] <= repository.now:
@@ -292,14 +296,19 @@ class Workflow:
             )
         return to_application(row)
 
-    def reject(self, actor, application_id, stage, reason, expected_version=None):
-        self.expire(application_id, actor=actor, stage=stage)
+    def reject(self, actor, token, application_id, stage, reason, expected_version=None):
+        self.expire(application_id, actor=actor, token=token, stage=stage)
         with self.engine.begin() as connection:
             repository = self.locked(connection, application_id, actor.id)
             application = self.decision_application(
-                repository, actor, stage, action="rejected", expected_version=expected_version
+                repository,
+                actor,
+                token,
+                stage,
+                action="rejected",
+                expected_version=expected_version,
             )
-            rejected = self.service(repository, actor, application).rejection(
+            rejected = self.service(repository, actor, token, application).rejection(
                 actor.id, application, reason
             )
             try:
@@ -362,7 +371,7 @@ class Workflow:
                 if row["pending_action"] is not None or row["approval_attempt_id"] is not None:
                     # An M1 hold may exist for the current room and time; withdraw instead.
                     raise conflict("A final approval or terminal action is in progress.")
-                identity = ScopedIdentity(actor, self.policy, request)
+                identity = ScopedIdentity(actor, token, self.policy, request)
                 if not identity.is_teacher_authorized(actor.id, request.room_id):
                     raise ApplicationForbidden("User is not authorized to edit this application.")
                 restart = (request.room_id, request.starts_at, request.ends_at) != (
@@ -375,7 +384,7 @@ class Workflow:
                 values = {"purpose": request.purpose}
                 if restart:
                     # A room or time change is a new request: current policy, stage 1.
-                    levels = identity.approval_levels(request.room_id)
+                    snapshot = identity.approval_snapshot(request.room_id)
                     self.identity.check_room(token, request)
                     self.gateway().check_repairs(request)
                     self.require_open_stage(repository)
@@ -384,7 +393,8 @@ class Workflow:
                         starts_at=request.starts_at,
                         ends_at=request.ends_at,
                         status=PENDING[0],
-                        required_stages=list(range(1, levels + 1)),
+                        required_stages=list(snapshot.required_stages),
+                        policy_revision=snapshot.policy_revision,
                         stage_deadline=repository.stage_deadline(),
                     )
                 else:
@@ -438,7 +448,7 @@ class Workflow:
             )
             return repository.row
 
-    def expire(self, application_id, *, actor=None, stage=None):
+    def expire(self, application_id, *, actor=None, token=None, stage=None):
         with self.engine.begin() as connection:
             row = fetch(connection, application_id, lock=True)
             now = self.clock()
@@ -448,7 +458,7 @@ class Workflow:
                 if stage is None and row["applicant_id"] != actor.id:
                     raise not_found()
                 if stage is not None and not ScopedIdentity(
-                    actor, self.policy, to_application(row)
+                    actor, token, self.policy, to_application(row)
                 ).is_approver_authorized(actor.id, row["room_id"], stage):
                     raise ApplicationForbidden("User is not authorized to decide at this stage.")
             target = row["pending_action"]

@@ -1,10 +1,18 @@
 from datetime import UTC, datetime, time
-from typing import Protocol
+from typing import Literal, Protocol
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import httpx
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from app.applications import ApplicationRequest, ClassroomApplication
 from app.errors import Problem
@@ -18,12 +26,32 @@ class Actor(BaseModel):
     permissions: list[str] = Field(default_factory=list)
 
 
+class ApprovalSnapshot(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    room_id: str
+    policy_revision: int = Field(strict=True, ge=1)
+    required_stages: list[Literal[1, 2]]
+
+    @field_validator("required_stages", mode="before")
+    @classmethod
+    def exact_stage_types(cls, value):
+        if not isinstance(value, list) or any(type(stage) is not int for stage in value):
+            raise ValueError("Approval stages must be integers")
+        return value
+
+    @model_validator(mode="after")
+    def ordered_stages(self):
+        if self.required_stages not in ([1], [1, 2]):
+            raise ValueError("Unsupported approval stages")
+        return self
+
+
 class RoomPolicy(Protocol):
     """D policy boundary: stages at submission, current authority at each decision."""
 
     def can_submit(self, actor: Actor, request: ApplicationRequest) -> bool: ...
-    def can_decide(self, actor: Actor, room_id: str, stage: int) -> bool: ...
-    def approval_levels(self, actor: Actor, room_id: str) -> int: ...
+    def can_decide(self, actor: Actor, token: str, room_id: str, stage: int) -> bool: ...
+    def approval_snapshot(self, room_id: str) -> ApprovalSnapshot: ...
     def can_withdraw(self, actor: Actor, application: ClassroomApplication) -> bool: ...
 
 
@@ -31,10 +59,10 @@ class UnavailableRoomPolicy:
     def can_submit(self, actor, request):
         self.unavailable()
 
-    def can_decide(self, actor, room_id, stage):
+    def can_decide(self, actor, token, room_id, stage):
         self.unavailable()
 
-    def approval_levels(self, actor, room_id):
+    def approval_snapshot(self, room_id):
         self.unavailable()
 
     def can_withdraw(self, actor, application):

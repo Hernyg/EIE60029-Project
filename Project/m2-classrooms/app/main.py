@@ -15,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.applications import ApplicationForbidden, ApplicationRequest
 from app.clients import DIdentity, M1Gateway, RoomPolicy, UnavailableRoomPolicy
+from app.d_policy import DRoomPolicy
 from app.deadlines import DEVELOPMENT_STAGE_DEADLINE, DeadlineCalculator
 from app.errors import Problem
 from app.repair_auth import COORDINATION_PREFIX, M3ServiceAuthorizer
@@ -144,7 +145,13 @@ def create_app(
         engine,
         clock,
         identity,
-        policy if policy is not None else UnavailableRoomPolicy(),
+        policy
+        if policy is not None
+        else (
+            DRoomPolicy(client, settings.d_base_url, settings.d_service_token.get_secret_value())
+            if settings.d_service_token.get_secret_value()
+            else UnavailableRoomPolicy()
+        ),
         gateway,
         settings.timeout_actor_id,
         deadline_calculator if deadline_calculator is not None else DEVELOPMENT_STAGE_DEADLINE,
@@ -247,11 +254,11 @@ def create_app(
             raise Problem(422, "INVALID_REQUEST", "Specify both room_id and stage for a queue.")
         if include_completed and room_id is None:
             raise Problem(422, "INVALID_REQUEST", "Room history requires room_id and stage.")
-        return workflow.list(user[0], limit, offset, room_id, stage, include_completed)
+        return workflow.list(*user, limit, offset, room_id, stage, include_completed)
 
     @app.get("/api/v1/applications/{application_id}", response_model=ApplicationView)
     def get(application_id: str, user: User):
-        return workflow.get(user[0], application_id)
+        return workflow.get(*user, application_id)
 
     @app.put("/api/v1/applications/{application_id}", response_model=ApplicationView)
     def edit(application_id: str, body: Edit, user: User):
@@ -267,7 +274,7 @@ def create_app(
         limit: Annotated[int, Query(ge=1, le=100)] = 20,
         offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
     ):
-        return workflow.history(user[0], application_id, limit, offset)
+        return workflow.history(*user, application_id, limit, offset)
 
     @app.post("/api/v1/applications/{application_id}/approve", response_model=ApplicationView)
     def approve(application_id: str, body: Approval, user: User):
@@ -276,7 +283,7 @@ def create_app(
     @app.post("/api/v1/applications/{application_id}/reject", response_model=ApplicationView)
     def reject(application_id: str, body: Rejection, user: User):
         return workflow.reject(
-            user[0], application_id, body.stage, body.reason, body.expected_version
+            *user, application_id, body.stage, body.reason, body.expected_version
         )
 
     @app.post("/api/v1/applications/{application_id}/withdraw", response_model=ApplicationView)

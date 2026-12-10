@@ -10,6 +10,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import insert, text
 
+from app.clients import ApprovalSnapshot
+from app.d_policy import DRoomPolicy
 from app.deadlines import CalendarUnavailable
 from app.errors import Problem
 from app.main import create_app
@@ -40,6 +42,7 @@ class Scenario:
         self.before_m1_write = None
         self.on_teacher_auth = None
         self.required_levels = 2
+        self.policy_revision = 1
         self.room_ids = ["room-1"]
 
     def request(self, request):
@@ -76,6 +79,7 @@ class Scenario:
                     "id": token,
                     "roles": [token],
                     "password_change_required": False,
+                    "permissions": ["classroom.application.submit"] if token == "teacher" else [],
                 },
             )
         assert token == "m1-secret"
@@ -149,11 +153,16 @@ class Scenario:
     def can_submit(self, actor, request):
         return actor.id == "teacher" and request.room_id in self.room_ids
 
-    def can_decide(self, actor, room_id, stage):
+    def can_decide(self, actor, token, room_id, stage):
+        assert token == actor.id
         return room_id in self.room_ids and (actor.id, stage) in {("admin", 1), ("campus", 2)}
 
-    def approval_levels(self, actor, room_id):
-        return self.required_levels
+    def approval_snapshot(self, room_id):
+        return ApprovalSnapshot(
+            room_id=room_id,
+            policy_revision=self.policy_revision,
+            required_stages=[1] if self.required_levels == 1 else [1, 2],
+        )
 
     def can_withdraw(self, actor, application):
         return actor.id == application.applicant_id
@@ -493,11 +502,15 @@ def test_submitted_two_stage_snapshot_survives_policy_change(scenario):
     assert created.status_code == 201, created.text
     application_id = created.json()["application_id"]
     with scenario.app.state.engine.connect() as connection:
-        stages = connection.execute(
-            text("SELECT required_stages FROM m2.applications WHERE application_id = :id"),
+        stages, revision = connection.execute(
+            text(
+                "SELECT required_stages, policy_revision FROM m2.applications "
+                "WHERE application_id = :id"
+            ),
             {"id": application_id},
-        ).scalar_one()
+        ).one()
     assert stages == [1, 2]
+    assert revision == 1
 
     scenario.required_levels = 1
     path = "/" + application_id
@@ -531,6 +544,70 @@ def test_submitted_one_stage_snapshot_survives_policy_change(scenario):
     assert len(scenario.writes) == 1
 
 
+def test_d_http_policy_authority_revocation_and_stored_stage_snapshot(scenario):
+    room_policy = {"revision": 3, "stages": [1, 2]}
+    allowed = {"admin": True, "campus": True}
+
+    def d_response(request):
+        assert request.headers["X-Service-Token"] == "server-secret"
+        if request.url.path.endswith("/approval-policy"):
+            assert "Authorization" not in request.headers
+            return httpx.Response(
+                200,
+                json={
+                    "room_id": "room-1",
+                    "policy_revision": room_policy["revision"],
+                    "required_stages": room_policy["stages"],
+                },
+            )
+        assert request.url.path.endswith("/approval-authority")
+        token = request.headers["Authorization"].removeprefix("Bearer ")
+        stage = int(request.url.params["stage"])
+        if not allowed.get(token):
+            return httpx.Response(403, json={"error": {"code": "PERMISSION_DENIED"}})
+        assert (token, stage) in {("admin", 1), ("campus", 2)}
+        return httpx.Response(200, json={"room_id": "room-1", "stage": stage, "allowed": True})
+
+    with httpx.Client(transport=httpx.MockTransport(d_response)) as d_client:
+        scenario.app.state.workflow.policy = DRoomPolicy(d_client, "http://d.test", "server-secret")
+        created = scenario.call("POST", json=scenario.application)
+        assert created.status_code == 201, created.text
+        path = "/" + created.json()["application_id"]
+        with scenario.app.state.engine.connect() as connection:
+            stages, revision = connection.execute(
+                text(
+                    "SELECT required_stages, policy_revision FROM m2.applications "
+                    "WHERE application_id = :id"
+                ),
+                {"id": created.json()["application_id"]},
+            ).one()
+        assert (stages, revision) == ([1, 2], 3)
+
+        room_policy.update(revision=4, stages=[1])
+        allowed["admin"] = False
+        denied = scenario.call("POST", path + "/approve", actor="admin", json={"stage": 1})
+        assert denied.status_code == 403
+        assert scenario.call("GET", path, actor="admin").status_code == 404
+        assert scenario.call("GET", path + "/events", actor="admin").status_code == 404
+        assert (
+            scenario.call(
+                "GET", actor="admin", params={"room_id": "room-1", "stage": 1}
+            ).status_code
+            == 403
+        )
+        current = scenario.call("GET", path).json()
+        assert (current["status"], current["version"]) == ("pending_level_1", 1)
+        assert scenario.writes == []
+
+        allowed["admin"] = True
+        first = scenario.call("POST", path + "/approve", actor="admin", json={"stage": 1})
+        assert first.status_code == 200, first.text
+        assert first.json()["status"] == "pending_level_2"
+        final = scenario.call("POST", path + "/approve", actor="campus", json={"stage": 2})
+        assert final.status_code == 200, final.text
+        assert final.json()["status"] == "approved"
+
+
 def test_unknown_historical_stages_block_decisions_without_disabling_expiry(scenario):
     created = scenario.call("POST", json=scenario.application)
     assert created.status_code == 201, created.text
@@ -556,6 +633,44 @@ def test_unknown_historical_stages_block_decisions_without_disabling_expiry(scen
     scenario.now += timedelta(hours=24)
     scenario.app.state.workflow.sweep()
     assert scenario.call("GET", path).json()["status"] == "expired"
+
+
+def test_known_historical_stages_need_no_invented_policy_revision(scenario):
+    created = scenario.call("POST", json=scenario.application)
+    assert created.status_code == 201
+    application_id = created.json()["application_id"]
+    with scenario.app.state.engine.begin() as connection:
+        connection.execute(
+            text("UPDATE m2.applications SET policy_revision = NULL WHERE application_id = :id"),
+            {"id": application_id},
+        )
+    scenario.required_levels = 1
+    approved = scenario.call("POST", f"/{application_id}/approve", actor="admin", json={"stage": 1})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "pending_level_2"
+    with scenario.app.state.engine.connect() as connection:
+        revision = connection.execute(
+            text("SELECT policy_revision FROM m2.applications WHERE application_id = :id"),
+            {"id": application_id},
+        ).scalar_one()
+    assert revision is None
+
+
+def test_revoked_authority_does_not_change_application_or_history(scenario):
+    created = scenario.call("POST", json=scenario.application)
+    assert created.status_code == 201
+    path = "/" + created.json()["application_id"]
+    scenario.can_decide = lambda actor, token, room_id, stage: False
+    refused = scenario.call(
+        "POST", path + "/approve", actor="admin", json={"stage": 1, "expected_version": 1}
+    )
+    assert refused.status_code == 403
+    current = scenario.call("GET", path).json()
+    assert current["status"] == "pending_level_1"
+    assert current["version"] == 1
+    actions = [event["action"] for event in scenario.call("GET", path + "/events").json()["items"]]
+    assert actions == ["submitted"]
+    assert scenario.writes == []
 
 
 def test_lost_release_response_is_confirmed_by_m1_status(scenario):
@@ -601,7 +716,7 @@ def test_current_scoped_approver_reads_history(scenario):
 def test_approval_queue_excludes_own_application_even_with_room_permission(scenario):
     created = scenario.call("POST", json=scenario.application)
     assert created.status_code == 201
-    scenario.can_decide = lambda actor, room_id, stage: (
+    scenario.can_decide = lambda actor, token, room_id, stage: (
         actor.id == "teacher" and room_id == "room-1" and stage == 1
     )
     queue = scenario.call("GET", actor="teacher", params={"room_id": "room-1", "stage": 1})
@@ -895,8 +1010,8 @@ def test_repair_worker_visits_newer_operations_after_stuck_first_page(scenario):
 def advance_clock_during_authority_check(scenario, actor_id, stage, delta):
     original = Scenario.can_decide
 
-    def slow_authority_check(actor, room_id, checked_stage):
-        allowed = original(scenario, actor, room_id, checked_stage)
+    def slow_authority_check(actor, token, room_id, checked_stage):
+        allowed = original(scenario, actor, token, room_id, checked_stage)
         if actor.id == actor_id and checked_stage == stage:
             # A controlled clock simulates a long-running D authority check.
             scenario.now += delta
@@ -990,7 +1105,7 @@ def test_assigned_approvers_read_completed_requests_until_assignment_is_revoked(
         assert scenario.call("GET", path + "/events", actor="student").status_code == 404
 
     # D revokes the room administrator's assignment; the campus assignment remains.
-    scenario.can_decide = lambda actor, room_id, stage: (
+    scenario.can_decide = lambda actor, token, room_id, stage: (
         room_id == "room-1" and (actor.id, stage) == ("campus", 2)
     )
     for path in (approved_path, rejected_path):
@@ -1026,6 +1141,8 @@ def test_purpose_edit_keeps_the_current_stage_and_deadline(scenario):
     path = scenario.advance_to_level_two()
     before = scenario.call("GET", path).json()
     scenario.now += timedelta(hours=1)
+    scenario.policy_revision = 8
+    scenario.required_levels = 1
     edited = edit(scenario, path, before["version"], purpose="Revised seminar")
     assert edited.status_code == 200, edited.text
     after = edited.json()
@@ -1036,6 +1153,15 @@ def test_purpose_edit_keeps_the_current_stage_and_deadline(scenario):
     actions = [item["action"] for item in scenario.call("GET", path + "/events").json()["items"]]
     assert actions[-1] == "edited"
     assert scenario.writes == []
+    with scenario.app.state.engine.connect() as connection:
+        stages, revision = connection.execute(
+            text(
+                "SELECT required_stages, policy_revision FROM m2.applications "
+                "WHERE application_id = :id"
+            ),
+            {"id": before["application_id"]},
+        ).one()
+    assert (stages, revision) == ([1, 2], 1)
 
 
 @pytest.mark.parametrize("changes", [EDITED_TIME, {"room_id": "room-2"}], ids=["time", "room"])
@@ -1045,6 +1171,7 @@ def test_room_or_time_edit_restarts_approval_at_stage_one(scenario, changes):
     before = scenario.call("GET", path).json()
     scenario.now += timedelta(hours=2)
     scenario.required_levels = 1
+    scenario.policy_revision = 8
 
     edited = edit(scenario, path, before["version"], **changes)
 
@@ -1064,6 +1191,15 @@ def test_room_or_time_edit_restarts_approval_at_stage_one(scenario, changes):
         after["application_id"]
     ]
     assert edit(scenario, path, before["version"], **changes).status_code == 409
+    with scenario.app.state.engine.connect() as connection:
+        stages, revision = connection.execute(
+            text(
+                "SELECT required_stages, policy_revision FROM m2.applications "
+                "WHERE application_id = :id"
+            ),
+            {"id": before["application_id"]},
+        ).one()
+    assert (stages, revision) == ([1], 8)
     # The restart snapshots the current policy, so stage 1 is now final.
     approved = scenario.call("POST", path + "/approve", actor="admin", json={"stage": 1})
     assert approved.json()["status"] == "approved"
@@ -1249,7 +1385,7 @@ def test_room_history_lists_completed_requests_within_live_stage_scope(scenario)
 
     assert room_history(scenario, "student", 1).status_code == 403
     assert room_history(scenario, "campus", 1).status_code == 403
-    scenario.can_decide = lambda actor, room_id, stage: False
+    scenario.can_decide = lambda actor, token, room_id, stage: False
     revoked = room_history(scenario, "admin", 1)
     assert revoked.status_code == 403
     assert "items" not in revoked.json()
@@ -1257,7 +1393,7 @@ def test_room_history_lists_completed_requests_within_live_stage_scope(scenario)
 
 def test_room_history_excludes_the_approvers_own_requests(scenario):
     approve_fully(scenario)
-    scenario.can_decide = lambda actor, room_id, stage: actor.id == "teacher" and stage == 1
+    scenario.can_decide = lambda actor, token, room_id, stage: actor.id == "teacher" and stage == 1
     history = room_history(scenario, "teacher", 1)
     assert history.status_code == 200
     assert history.json()["items"] == []
@@ -1298,7 +1434,7 @@ def test_room_history_rechecks_authority_for_each_returned_application(scenario)
     scenario.call("POST", json=scenario.application)
     checks = 0
 
-    def authority(actor, room_id, stage):
+    def authority(actor, token, room_id, stage):
         nonlocal checks
         checks += 1
         return checks == 1

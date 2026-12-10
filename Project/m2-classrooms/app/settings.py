@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     )
     migration_database_url: str | None = Field(default=None, repr=False)
     d_base_url: str = "http://127.0.0.1:8000"
+    d_service_token: SecretStr = SecretStr("")
     m1_base_url: str = "http://127.0.0.1:8001"
     m1_service_token: SecretStr = SecretStr("")
     m3_service_token: SecretStr = SecretStr("")

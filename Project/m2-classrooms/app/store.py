@@ -33,6 +33,7 @@ applications = Table(
     Column("application_id", String(32), primary_key=True),
     Column("version", BigInteger, nullable=False, server_default="1"),
     Column("required_stages", ARRAY(SmallInteger), nullable=True),
+    Column("policy_revision", BigInteger, nullable=True),
     Column("applicant_id", String(64), nullable=False),
     Column("room_id", String(64), nullable=False),
     Column("starts_at", timestamp, nullable=False),
@@ -54,6 +55,9 @@ applications = Table(
         "required_stages IS NULL OR required_stages = ARRAY[1]::smallint[] "
         "OR required_stages = ARRAY[1,2]::smallint[]",
         name="valid_required_stages",
+    ),
+    CheckConstraint(
+        "policy_revision IS NULL OR policy_revision > 0", name="positive_policy_revision"
     ),
     CheckConstraint(
         "status IN ('pending_level_1', 'pending_level_2', "
