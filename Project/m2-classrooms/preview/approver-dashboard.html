@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Classroom approvals | Preview</title>
+  <link rel="stylesheet" href="./classroom-applications.css">
+  <link rel="stylesheet" href="./approver-dashboard.css">
+  <script type="module" src="./approver-dashboard-preview.js"></script>
+</head>
+<body class="classroom-page approver-page">
+  <header class="topbar">
+    <span class="brand">Campus <small>Resource platform</small></span>
+  </header>
+  <main id="approver-dashboard">
+    <div class="page-heading">
+      <h1>Classroom approvals</h1>
+      <p class="description">Review applications awaiting a room or campus decision.</p>
+      <p class="preview-banner">Synthetic preview: sample applications and simulated decisions. No campus authentication or live M2 requests are used.</p>
+    </div>
+    <section class="panel" aria-labelledby="approval-queue-heading">
+      <h2 id="approval-queue-heading">Approval queue</h2>
+      <p>Select a room and the stage assigned to you. M2 verifies your authority when the queue loads and again when you decide.</p>
+      <form id="approval-queue-form">
+        <div id="approval-room-picker"></div>
+        <label>Approval stage
+          <select name="stage" required>
+            <option value="1">Stage 1 · room administrator</option>
+            <option value="2">Stage 2 · campus space administrator</option>
+          </select>
+        </label>
+        <button type="submit" disabled>Load approval queue</button>
+      </form>
+      <p id="approval-queue-notice" role="status"></p>
+      <ul id="approval-queue-list" class="application-list"></ul>
+      <button id="approval-queue-more" type="button" class="secondary" hidden>Load more</button>
+    </section>
+    <section class="panel" aria-labelledby="approval-detail-heading">
+      <h2 id="approval-detail-heading">Application details</h2>
+      <div id="approval-detail"><p>Select an application to review.</p></div>
+    </section>
+  </main>
+  <footer>Campus Resource Service Platform</footer>
+</body>
+</html>

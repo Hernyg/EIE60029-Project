@@ -12,7 +12,7 @@ function element() {
   };
 }
 
-const room = (id, number) => ({ id, building: "North", number, name: "Classroom" });
+const room = (id, number) => ({ id, building: "North", number, name: "Classroom", active: true, booking_modes: ["whole_room"] });
 const response = (data, status = 200) => ({
   ok: status === 200, status, json: async () => data,
 });
@@ -39,7 +39,7 @@ test("uses catalogue IDs as form values and preserves selection across pages", a
 
 test("distinguishes an empty catalogue, expired session, and denied access", async () => {
   for (const [status, message] of [
-    [200, "No rooms in the catalogue."],
+    [200, "No available whole-room choices in the catalogue."],
     [401, "Sign in again to load rooms."],
     [403, "Your account cannot view the room catalogue."],
   ]) {
@@ -68,4 +68,32 @@ test("retries a temporary failure at the same offset", async () => {
   await root.children[2].onclick();
   assert.equal(urls[0], urls[1]);
   assert.equal(select.disabled, false);
+});
+
+
+
+test("shows only active rooms offering whole-room booking", async () => {
+  const root = element();
+  const { select, ready } = mountRoomPicker(root, async () => response({
+    items: [
+      { ...room("seat-only", "201"), booking_modes: ["seat"] },
+      { ...room("inactive", "202"), active: false },
+      room("classroom", "203"),
+    ],
+    total: 3,
+  }));
+  await ready;
+  assert.deepEqual(select.children.map((option) => option.value), ["", "classroom"]);
+});
+
+test("explains that later catalogue pages may contain classroom choices", async () => {
+  const root = element();
+  const { select, ready } = mountRoomPicker(root, async () => response({
+    items: [{ ...room("seat-only", "201"), booking_modes: ["seat"] }],
+    total: 2,
+  }));
+  await ready;
+  assert.equal(select.disabled, true);
+  assert.match(root.children[1].textContent, /Load more rooms/);
+  assert.equal(root.children[2].hidden, false);
 });

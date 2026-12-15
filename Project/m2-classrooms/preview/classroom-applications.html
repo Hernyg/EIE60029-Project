@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Classroom applications | Campus</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="./classroom-applications.css">
+  <script type="module" src="./classroom-applications-preview.js"></script>
+</head>
+<body class="classroom-page">
+  <header class="topbar">
+    <a class="brand" href="/">Campus<span>Resource platform</span></a>
+    <nav aria-label="Campus"><a href="/">Room catalogue</a></nav>
+  </header>
+  <main id="classroom-applications">
+    <div class="page-heading">
+      <h1>Classroom applications</h1>
+      <p class="description">Request a whole classroom and follow its approval.</p>
+    </div>
+    <section class="panel" aria-labelledby="application-heading">
+      <h2 id="application-heading">New application</h2>
+      <form id="application-form">
+        <div id="room-picker"></div>
+        <div class="time-fields">
+          <label>Starts at (Shanghai time)
+            <input type="datetime-local" name="starts_at" required>
+          </label>
+          <label>Ends at (Shanghai time)
+            <input type="datetime-local" name="ends_at" required>
+          </label>
+        </div>
+        <p class="time-hint">Enter campus time (Asia/Shanghai, UTC+8), whatever your device’s time zone.</p>
+        <label>Purpose
+          <textarea name="purpose" rows="4" required></textarea>
+        </label>
+        <p id="application-notice" role="status" hidden></p>
+        <button type="submit" disabled>Submit application</button>
+      </form>
+    </section>
+    <section class="panel" aria-labelledby="applications-heading">
+      <h2 id="applications-heading">My applications</h2>
+      <p id="list-notice" role="status"></p>
+      <ul id="application-list" class="application-list"></ul>
+      <button id="load-more" type="button" class="secondary" hidden>Load more</button>
+    </section>
+    <section class="panel" aria-labelledby="detail-heading">
+      <h2 id="detail-heading">Application details</h2>
+      <div id="application-detail">
+        <p>Select an application to see its details and decision history.</p>
+      </div>
+    </section>
+  </main>
+  <footer>Campus Resource Service Platform</footer>
+</body>
+</html>
