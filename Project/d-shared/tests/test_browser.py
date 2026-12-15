@@ -104,7 +104,14 @@ def test_html_temporary_password_change_requires_fresh_login(running_service, ow
         page.reload()
         page.get_by_label("Current password").fill("Synthetic-test-password-123!")
         page.get_by_label("New password").fill("Synthetic-replacement-456!")
-        page.get_by_role("button", name="Change password").click()
+        csrf_requests = []
+        page.route("**/api/v1/auth/csrf", lambda route: csrf_requests.append(route))
+        with page.expect_request("**/api/v1/auth/csrf"):
+            page.get_by_role("button", name="Change password").click()
+        try:
+            expect(page.get_by_label("Login number")).not_to_be_visible()
+        finally:
+            csrf_requests[0].continue_()
         expect(page.locator("#notice")).to_contain_text("Password changed")
         expect(page.get_by_label("Login number")).to_be_editable()
         page.get_by_label("Password", exact=True).fill("Synthetic-replacement-456!")
