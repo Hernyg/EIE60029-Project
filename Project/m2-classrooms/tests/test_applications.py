@@ -1,4 +1,3 @@
-
 from datetime import UTC, datetime
 
 import pytest
@@ -103,7 +102,6 @@ def test_application_rejects_end_time_before_start_time():
     assert repository.saved == []
 
 
-
 def test_application_rejects_empty_purpose():
     repository = RecordingRepository()
     service = ApplicationService(
@@ -125,7 +123,6 @@ def test_application_rejects_empty_purpose():
         )
 
     assert repository.saved == []
-
 
 
 def test_unauthorized_user_cannot_reject_application():
@@ -161,11 +158,7 @@ def test_unauthorized_user_cannot_reject_application():
 def test_room_admin_can_reject_pending_application():
     class FakeRoomAdminIdentity(FakeTeacherIdentity):
         def is_approver_authorized(self, actor_id, room_id, stage):
-            return (
-                actor_id == "user-room-admin"
-                and room_id == "room-demo-101"
-                and stage == 1
-            )
+            return actor_id == "user-room-admin" and room_id == "room-demo-101" and stage == 1
 
     repository = RecordingRepository()
     service = ApplicationService(
@@ -200,11 +193,7 @@ def test_room_admin_can_reject_pending_application():
 def test_room_admin_approval_moves_to_second_level():
     class FakeRoomAdminIdentity(FakeTeacherIdentity):
         def is_approver_authorized(self, actor_id, room_id, stage):
-            return (
-                actor_id == "user-room-admin"
-                and room_id == "room-demo-101"
-                and stage == 1
-            )
+            return actor_id == "user-room-admin" and room_id == "room-demo-101" and stage == 1
 
     class FakeTwoLevelPolicy:
         def approval_levels(self, room_id):
@@ -242,15 +231,10 @@ def test_room_admin_approval_moves_to_second_level():
     assert repository.saved[-1] == approved
 
 
-
 def test_room_admin_cannot_approve_second_level():
     class FakeRoomAdminIdentity(FakeTeacherIdentity):
         def is_approver_authorized(self, actor_id, room_id, stage):
-            return (
-                actor_id == "user-room-admin"
-                and room_id == "room-demo-101"
-                and stage == 1
-            )
+            return actor_id == "user-room-admin" and room_id == "room-demo-101" and stage == 1
 
     class FakeTwoLevelPolicy:
         def approval_levels(self, room_id):
@@ -296,12 +280,9 @@ def test_room_admin_cannot_approve_second_level():
 def test_campus_admin_can_reject_second_level_application():
     class FakeApprovers(FakeTeacherIdentity):
         def is_approver_authorized(self, actor_id, room_id, stage):
-            return (
-                room_id == "room-demo-101"
-                and (
-                    (actor_id == "user-room-admin" and stage == 1)
-                    or (actor_id == "user-campus-admin" and stage == 2)
-                )
+            return room_id == "room-demo-101" and (
+                (actor_id == "user-room-admin" and stage == 1)
+                or (actor_id == "user-campus-admin" and stage == 2)
             )
 
     class FakeTwoLevelPolicy:
@@ -380,11 +361,7 @@ def test_each_application_has_unique_id():
 def test_final_approval_fails_when_m1_is_unavailable():
     class FakeRoomAdmin(FakeTeacherIdentity):
         def is_approver_authorized(self, actor_id, room_id, stage):
-            return (
-                actor_id == "user-room-admin"
-                and room_id == "room-demo-101"
-                and stage == 1
-            )
+            return actor_id == "user-room-admin" and room_id == "room-demo-101" and stage == 1
 
     class FakeOneLevelPolicy:
         def approval_levels(self, room_id):
@@ -437,11 +414,7 @@ def test_final_approval_fails_when_m1_is_unavailable():
 def test_one_level_final_approval_succeeds_after_m1_confirmation():
     class FakeRoomAdmin(FakeTeacherIdentity):
         def is_approver_authorized(self, actor_id, room_id, stage):
-            return (
-                actor_id == "user-room-admin"
-                and room_id == "room-demo-101"
-                and stage == 1
-            )
+            return actor_id == "user-room-admin" and room_id == "room-demo-101" and stage == 1
 
     class FakeOneLevelPolicy:
         def approval_levels(self, room_id):
@@ -495,12 +468,9 @@ def test_one_level_final_approval_succeeds_after_m1_confirmation():
 def test_two_level_final_approval_succeeds_after_m1_confirmation():
     class FakeApprovers(FakeTeacherIdentity):
         def is_approver_authorized(self, actor_id, room_id, stage):
-            return (
-                room_id == "room-demo-101"
-                and (
-                    (actor_id == "user-room-admin" and stage == 1)
-                    or (actor_id == "user-campus-admin" and stage == 2)
-                )
+            return room_id == "room-demo-101" and (
+                (actor_id == "user-room-admin" and stage == 1)
+                or (actor_id == "user-campus-admin" and stage == 2)
             )
 
     class FakeTwoLevelPolicy:

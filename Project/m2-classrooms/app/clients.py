@@ -239,9 +239,7 @@ class M1Gateway:
         params = {"starts_at": starts_at.astimezone(UTC).isoformat()}
         if ends_at is not None:
             params["ends_at"] = ends_at.astimezone(UTC).isoformat()
-        response = self.request(
-            "GET", f"/rooms/{quote(room_id, safe='')}/conflicts", params=params
-        )
+        response = self.request("GET", f"/rooms/{quote(room_id, safe='')}/conflicts", params=params)
         if response.status_code != 200:
             raise self.unavailable()
         try:
@@ -255,9 +253,7 @@ class M1Gateway:
         return preview
 
     def check_repairs(self, application):
-        preview = self.preview(
-            application.room_id, application.starts_at, application.ends_at
-        )
+        preview = self.preview(application.room_id, application.starts_at, application.ends_at)
         if any(r.source_module == "M3_REPAIR" for r in preview.restrictions):
             raise Problem(409, "ROOM_UNDER_REPAIR", "The room is under repair for that period.")
 

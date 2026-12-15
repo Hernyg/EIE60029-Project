@@ -16,7 +16,8 @@ def upgrade():
         schema="m2",
     )
     op.create_check_constraint(
-        "valid_required_stages", "applications",
+        "valid_required_stages",
+        "applications",
         "required_stages IS NULL OR required_stages = ARRAY[1]::smallint[] "
         "OR required_stages = ARRAY[1,2]::smallint[]",
         schema="m2",
