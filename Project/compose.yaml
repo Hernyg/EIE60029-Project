@@ -35,6 +35,10 @@ services:
       D_ORIGIN: http://127.0.0.1:${D_PORT:-8000}
       D_M3_BASE_URL: http://m3:8002
       D_M1_BASE_URL: http://m1:8001
+      # EIE-69: M2 relay target. The m2 service itself is added by the EIE-48 compose work.
+      D_M2_BASE_URL: http://m2:8003
+      # EIE-69: empty until init_local.py adds it; D then rejects M2 service calls.
+      D_M2_SERVICE_TOKEN: ${M2_D_SERVICE_TOKEN:-}
       D_ENVIRONMENT: local
     ports: ["127.0.0.1:${D_PORT:-8000}:8000"]
     depends_on:

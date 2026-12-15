@@ -335,6 +335,65 @@
         "title": "Room",
         "type": "object"
       },
+      "RoomApprovalAuthority": {
+        "properties": {
+          "allowed": {
+            "const": true,
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "room_id": {
+            "title": "Room Id",
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Stage",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "room_id",
+          "stage",
+          "allowed"
+        ],
+        "title": "RoomApprovalAuthority",
+        "type": "object"
+      },
+      "RoomApprovalPolicy": {
+        "properties": {
+          "policy_revision": {
+            "minimum": 1.0,
+            "title": "Policy Revision",
+            "type": "integer"
+          },
+          "required_stages": {
+            "items": {
+              "enum": [
+                1,
+                2
+              ],
+              "type": "integer"
+            },
+            "title": "Required Stages",
+            "type": "array"
+          },
+          "room_id": {
+            "title": "Room Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "room_id",
+          "policy_revision",
+          "required_stages"
+        ],
+        "title": "RoomApprovalPolicy",
+        "type": "object"
+      },
       "RoomList": {
         "properties": {
           "items": {
@@ -375,6 +434,11 @@
       "BearerSession": {
         "scheme": "bearer",
         "type": "http"
+      },
+      "ServiceToken": {
+        "in": "header",
+        "name": "X-Service-Token",
+        "type": "apiKey"
       },
       "SessionCookie": {
         "in": "cookie",
@@ -971,6 +1035,228 @@
           }
         ],
         "summary": "Rooms"
+      }
+    },
+    "/api/v1/rooms/{room_id}/approval-authority": {
+      "get": {
+        "description": "Checks the approver's live permission and room (stage 1) or campus (stage 2).\n\nThe room's current stage count is deliberately not consulted: M2 keeps the stages it\ncaptured at submission, so a later policy change cannot strand a pending stage 2.",
+        "operationId": "approval_authority_api_v1_rooms__room_id__approval_authority_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "room_id",
+            "required": true,
+            "schema": {
+              "title": "Room Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": true,
+            "schema": {
+              "maximum": 2,
+              "minimum": 1,
+              "title": "Stage",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomApprovalAuthority"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerSession": [],
+            "ServiceToken": []
+          }
+        ],
+        "summary": "Approval Authority"
+      }
+    },
+    "/api/v1/rooms/{room_id}/approval-policy": {
+      "get": {
+        "description": "Service-only: M2 reads the current policy without a user session.",
+        "operationId": "approval_policy_api_v1_rooms__room_id__approval_policy_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "room_id",
+            "required": true,
+            "schema": {
+              "title": "Room Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomApprovalPolicy"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ServiceToken": []
+          }
+        ],
+        "summary": "Approval Policy"
       }
     },
     "/health/live": {

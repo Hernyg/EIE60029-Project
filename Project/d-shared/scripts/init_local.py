@@ -13,7 +13,8 @@ D_KEYS = (
 )
 # Module keys are appended to existing files, so earlier checkouts gain them on the next run.
 # The *_M1_SERVICE_TOKEN values are shared secrets M2/M3 present to M1 (EIE-66 MVP stand-in;
-# the service credential mechanism is still open in SH-03).
+# the service credential mechanism is still open in SH-03). M2_D_SERVICE_TOKEN is the secret M2
+# sends to D in X-Service-Token for the EIE-69 approval routes.
 M3_KEYS = (
     "M3_OWNER_PASSWORD",
     "M3_APP_PASSWORD",
@@ -21,6 +22,7 @@ M3_KEYS = (
     "M1_APP_PASSWORD",
     "M2_M1_SERVICE_TOKEN",
     "M3_M1_SERVICE_TOKEN",
+    "M2_D_SERVICE_TOKEN",
 )
 
 
