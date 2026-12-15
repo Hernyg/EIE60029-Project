@@ -31,10 +31,12 @@ def interval(day, start, end):
 def test_explicit_calendar_honors_closed_days_and_makeup_workday():
     friday = date(2027, 1, 8)
     saturday = friday + timedelta(days=1)
-    calendar = ExplicitCalendar({
-        friday: [interval(friday, time(9), time(17))],
-        saturday: [interval(saturday, time(9), time(12))],
-    })
+    calendar = ExplicitCalendar(
+        {
+            friday: [interval(friday, time(9), time(17))],
+            saturday: [interval(saturday, time(9), time(12))],
+        }
+    )
     entered = datetime.combine(friday, time(16), ZONE)
     assert WorkingHoursDeadline(4, calendar, ZONE).deadline_for_stage(entered) == (
         datetime.combine(saturday, time(12), ZONE)

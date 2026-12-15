@@ -12,13 +12,16 @@ depends_on = None
 def upgrade():
     op.drop_constraint("valid_status", "applications", schema="m2", type_="check")
     op.create_check_constraint(
-        "valid_status", "applications",
+        "valid_status",
+        "applications",
         "status IN ('pending_level_1', 'pending_level_2', 'approved', 'rejected', "
-        "'withdrawn', 'expired', 'repair_cancelled')", schema="m2",
+        "'withdrawn', 'expired', 'repair_cancelled')",
+        schema="m2",
     )
     op.drop_constraint("valid_pending_action", "applications", schema="m2", type_="check")
     op.create_check_constraint(
-        "valid_pending_action", "applications",
+        "valid_pending_action",
+        "applications",
         "pending_action IS NULL OR (pending_action IN "
         "('expired', 'rejected', 'withdrawn', 'repair_cancelled') "
         "AND approval_attempt_id IS NOT NULL AND action_actor_id IS NOT NULL)",
@@ -44,12 +47,16 @@ def upgrade():
     op.create_table(
         "repair_cancellation_items",
         sa.Column(
-            "operation_id", sa.String(64),
-            sa.ForeignKey("m2.repair_cancellations.operation_id"), primary_key=True,
+            "operation_id",
+            sa.String(64),
+            sa.ForeignKey("m2.repair_cancellations.operation_id"),
+            primary_key=True,
         ),
         sa.Column(
-            "application_id", sa.String(32),
-            sa.ForeignKey("m2.applications.application_id"), primary_key=True,
+            "application_id",
+            sa.String(32),
+            sa.ForeignKey("m2.applications.application_id"),
+            primary_key=True,
         ),
         sa.Column("expected_version", sa.BigInteger(), nullable=False),
         sa.Column("approval_attempt_id", sa.String(32), nullable=False),
@@ -64,13 +71,17 @@ def downgrade():
     op.drop_table("repair_cancellations", schema="m2")
     op.drop_constraint("valid_pending_action", "applications", schema="m2", type_="check")
     op.create_check_constraint(
-        "valid_pending_action", "applications",
+        "valid_pending_action",
+        "applications",
         "pending_action IS NULL OR (pending_action IN ('expired', 'rejected', 'withdrawn') "
-        "AND approval_attempt_id IS NOT NULL AND action_actor_id IS NOT NULL)", schema="m2",
+        "AND approval_attempt_id IS NOT NULL AND action_actor_id IS NOT NULL)",
+        schema="m2",
     )
     op.drop_constraint("valid_status", "applications", schema="m2", type_="check")
     op.create_check_constraint(
-        "valid_status", "applications",
+        "valid_status",
+        "applications",
         "status IN ('pending_level_1', 'pending_level_2', 'approved', 'rejected', "
-        "'withdrawn', 'expired')", schema="m2",
+        "'withdrawn', 'expired')",
+        schema="m2",
     )
