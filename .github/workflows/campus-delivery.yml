@@ -26,12 +26,6 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      D_NOTIFICATION_CAPTURE: 'true'
-      D_LOGIN_LIMIT: '200'
-      D_IP_LOGIN_LIMIT: '1000'
-      M2_M1_REPAIR_CANCEL_SUPPORTED: 'true'
-      M3_M2_BASE_URL: 'http://m2:8003'
     outputs:
       sha: ${{ steps.revision.outputs.sha }}
     steps:
@@ -59,6 +53,12 @@ jobs:
           version: '0.13.7'
       - name: Build four applications and migrate a fresh database
         working-directory: Project
+        env:
+          D_NOTIFICATION_CAPTURE: 'true'
+          D_LOGIN_LIMIT: '200'
+          D_IP_LOGIN_LIMIT: '1000'
+          M2_M1_REPAIR_CANCEL_SUPPORTED: 'true'
+          M3_M2_BASE_URL: 'http://m2:8003'
         run: |
           python d-shared/scripts/init_local.py
           docker compose -p campus-ci -f compose.yaml -f deploy/compose.m2.yaml build d m1 m2 m3
@@ -88,7 +88,7 @@ jobs:
           (cd m3-repairs && uv run --locked python -m scripts.export_contract --check)
           (cd d-shared && uv run --locked ruff check ../tests)
           (cd d-shared && uv run --locked ruff format --check ../tests)
-          (cd d-shared && uv run --locked pytest -q ../tests)
+          (cd d-shared && M3_TEST_CLASSROOM_COORDINATION=1 uv run --locked pytest -q ../tests)
           (cd m2-classrooms && node --test tests/*.test.mjs)
       - name: Check M2 write-back with its runtime database role
         working-directory: Project
