@@ -1,7 +1,7 @@
 # M2 whole-room booking requirements
 
-- **Status:** Development baseline updated 20 November 2026. Open decisions below apply to the affected features.
-- **Task / owner:** [EIE-52](https://linear.app/eie60029-group-7/issue/EIE-52) / Natalia. Herman (D) endorsed Natalia’s room-dependent approval design on 20 November 2026. PR review and affected-owner contract review remain pending.
+- **Status:** Requirements baseline from 20 November 2026, with implementation evidence reviewed on 16 December 2026. Open policy and acceptance decisions remain visible below; this is not production sign-off.
+- **Task / owner:** [EIE-52](https://linear.app/eie60029-group-7/issue/EIE-52) / Natalia. Herman (D) endorsed Natalia’s room-dependent approval design on 20 November 2026. Remaining policy exceptions and cross-module acceptance still need affected-owner review.
 - **Sources:** [Assignment §2](../assignment/assignment-brief.en.md), [project plan §2.2](../meetings/implementation-plan.md), user decisions on 25 October 2026. [Chinese brief](../assignment/Pj-%E4%BB%BB%E5%8A%A1%E4%B9%A6.pdf) is authoritative.
 - **Scope:** whole-room applications and approvals; individual seat bookings remain in [M1](m1-seat-booking.md). M1 student limits do not automatically apply to M2.
 
@@ -9,9 +9,9 @@
 
 - **M2-R01 — Apply:** only teachers may submit room applications, with room, time period and purpose; permissions come from D. No added advance-window, minimum-notice, duration or application-count limits for teachers. Room availability, opening hours, permissions, required multilevel approval and approval timeout still apply. **Check:** eligible teacher requests succeed without student quotas; non-teachers and invalid requests create no application. Required fields need final review.
 - **M2-R02 — Multilevel approval:** applications pass an ordered chain of authorized approvers, who approve or reject. **Check:** final approval requires every required stage; users cannot skip stages or approve without permission. The room administrator acts first. A campus space administrator acts second only when required by the room policy.
-- **M2-R03 — Timeout:** automatically cancel applications when approval times out. **Check:** expiry prevents later approval and releases any associated occupation; retries do not duplicate cancellation. Use 24 hours per required stage as the development default, measured from entry into the stage. At the deadline the stage expires.
+- **M2-R03 — Timeout:** automatically cancel applications when approval times out. **Check:** expiry prevents later approval and releases any associated occupation; retries do not duplicate cancellation. The development default is 24 elapsed hours from stage entry. Production requires 24 working hours in Asia/Shanghai from an approved Fudan calendar snapshot; missing coverage blocks new stage deadlines. At the stored deadline the stage expires.
 - **M2-R04 — Occupy/release:** final approval blocks every seat in the room for the reserved period through M1; rejection/timeout releases only this application's occupation. **Check:** real network calls enforce the block; other reservations/restrictions survive release; conflicts/failures cannot be reported as successful approval.
-- **M2-R05 — Status/withdrawal:** applicants query their own application and withdraw it; transition/withdrawal limits need agreement. **Check:** unauthorized access fails; allowed withdrawal releases its occupation; rejected withdrawal leaves state unchanged. Source: assignment §5's agent-operation examples.
+- **M2-R05 — Status/withdrawal:** applicants query their own application. The implemented rule allows withdrawal while pending or while approved before the booking starts; any M1 hold must be confirmed absent or released before completion. Policy exceptions and production acceptance need review. **Check:** unauthorized access fails; allowed withdrawal releases only its occupation; rejected withdrawal leaves state unchanged. Source: assignment §5's agent-operation examples.
 - **M2-R06 — Repair intervention:** no booking of rooms under repair until repair acceptance. Technicians may cancel affected room bookings after a conflict warning and explicit confirmation, per [M3](m3-repairs.md). **Check:** repair blocks cannot be bypassed; confirmed cancellation is traceable and communicated; failed cancellations remain visible.
 
 ## Crucial questions
@@ -19,19 +19,19 @@
 - **Natalia/Herman:** which rooms may each teacher request, and do violation bans also block room applications?
 - **Natalia/Herman:** confirm substitute approvers, administrative overrides and self-approval handling.
 - **Natalia/Javid:** confirm the M1 contract for checking conflicts and creating the room restriction without displacing existing seat bookings.
-- **Natalia:** when may applicants edit/withdraw, and does an edit restart approval? What happens if withdrawal races with approval?
+- **Natalia:** review exceptions to the implemented edit/withdraw rules and the accepted recovery behavior when withdrawal races with approval.
 - **All affected owners:** notification recipients, retry/recovery rules and handling of existing approvals after room closure or repair cancellation?
 
 ## Verification and review
 
-- All requirements: draft/unimplemented; code, test and review evidence pending under EIE-52. Planned: permission/workflow tests, controllable-clock expiry tests, interface checks and real M1/D/M3 network tests for conflicts, concurrency and retries. None run.
+- On `main` commit `b4f8803`, [Campus delivery run 49789988946](https://github.com/Hernyg/EIE60029-Project/actions/runs/49789988946) passed M2 Python (95 passed, 1 skipped), M2 JavaScript (22 passed), cross-module Python (18 passed, 1 skipped), and a separate live M2-to-M1 write-back test (1 passed). D, M1 and M3 suites, fresh migrations and the test-environment deployment also passed in that run. This is CI evidence for that revision, not signed production acceptance or proof of the skipped M2–M3 flow.
 - Review fair room access, displaced seat users and applicant privacy with Natalia/Javid/Herman; responses pending. Cross-module changes require review by affected owners and approval under the current AGENTS.md policy; human acceptance before committing.
 
 ## Approval workflow
 
 Every application starts with an administrator assigned to the room. The room policy requires a second approval from a space administrator assigned to the room’s campus for designated rooms. D owns the room policy and approver assignments. M2 owns stage progression and verifies the approver’s current authority against D when recording a decision.
 
-Seed both approval paths for the demo. Defer in-app policy editing. Use 24 hours per stage and place no seat holds while an application is pending. Preserve existing seat bookings if they conflict with the requested restriction. Final approval requires M1 confirmation. Natalia and Javid still need to confirm the M1 contract that enforces these rules.
+Seed both approval paths for the demo. Defer in-app policy editing. Use 24 elapsed hours per stage only in development and 24 verified working hours in production; place no seat holds while an application is pending. Preserve existing seat bookings if they conflict with the requested restriction. Final approval requires M1 confirmation. The [M1 API](../../Project/contracts/m1-api.md) specifies the restriction conflict mode and source-specific release; verify the deployed service before acceptance.
 
 ```mermaid
 flowchart TD
@@ -62,10 +62,10 @@ flowchart TD
 ### Open workflow questions
 
 - Review the public D contract for room policy and approver assignments with Herman and Natalia.
-- Confirm when edits and withdrawals are permitted and whether edits restart approval.
-- Define retry and recovery behavior for failed or uncertain M1 restriction and release requests. Final approval must not be reported before M1 confirms the restriction.
+- Review exceptions to the implemented edit and withdrawal rules below with affected owners.
+- Verify the implemented retry and recovery behavior against deployed M1. Final approval must not be reported before M1 confirms the restriction.
 - Confirm that withdrawing an approved application releases only its own M1 restriction, without affecting unrelated reservations or repair restrictions.
-- Confirm the M2–M3 integration contract with Ayman: how M3 can query affected classroom applications, request cancellation when a repair conflicts with an approved booking, and coordinate the safe release of M2-owned M1 restrictions. API endpoints, authorization, notifications and failure handling remain pending team agreement.
+- Review the [M2–M3 repair coordination proposal](../../Project/contracts/m2-m3-repair-coordination-proposal.md) with Ayman. Its three operations and fail-closed authorization boundary are implemented, but final wire semantics, notification ownership and live acceptance still need agreement.
 
 ## Roles and permissions
 
@@ -82,7 +82,7 @@ flowchart TD
 - D is responsible for authentication, roles and permissions.
 - M2 must verify permissions before allowing an action.
 - Approvers must follow the agreed approval order.
-- Self-approval is proposed to be prohibited.
+- Self-approval is prohibited by the current M2 workflow; affected-owner acceptance of any exception remains open.
 - Applicants may view their own applications.
 - Unauthorized actions must not change application status.
 - All approval, rejection and withdrawal actions must be recorded for audit purposes.
@@ -91,7 +91,7 @@ flowchart TD
 
 - Confirm which teachers are eligible to request each room.
 - Confirm substitute approvers and administrative overrides.
-- Confirm whether an applicant may edit or withdraw an approved reservation.
+- Confirm any exception to the implemented rule: approved reservations cannot be edited, and applicants may withdraw before the booking starts.
 - Confirm whether violation restrictions affect teacher applications.
 
 
@@ -126,7 +126,7 @@ These fields are proposed. Exact identifiers, database relationships, timestamps
 - Failed or uncertain integration requests require traceable handling and safe retries.
 - Releasing a restriction must not remove unrelated seat reservations or repair restrictions.
 - Authentication, authorization, notification and audit responsibilities must be agreed with D.
-- API contracts and failure handling remain pending team review.
+- D and M1 public contracts are implemented; final M2–M3 wire semantics and notification ownership remain pending team review.
 
 ### Questions for architecture and data review
 
@@ -138,7 +138,7 @@ These fields are proposed. Exact identifiers, database relationships, timestamps
 
 ## Acceptance scenarios (EIE-52)
 
-These scenarios describe expected behavior for M2-R01–M2-R06. Automated verification is pending. The withdrawal scenario depends on the open withdrawal policy.
+These scenarios describe the original expected behavior for M2-R01–M2-R06. Automated workflow and cross-module checks now exist; scenario-by-scenario human acceptance remains outstanding. S3 follows the implemented withdrawal rule described below.
 
 ### Successful scenarios
 
@@ -195,7 +195,7 @@ These scenarios describe expected behavior for M2-R01–M2-R06. Automated verifi
 #### E2 — Approval deadline expires (M2-R03)
 
 **Given** an application is waiting for a required approval stage  
-**And** 24 hours have elapsed since the application entered that stage without a decision\
+**And** the stored stage deadline has been reached without a decision\
 **When** the timeout process evaluates the application  
 **Then** M2 automatically cancels the application due to timeout  
 **And** an approver cannot approve the expired application  
@@ -214,19 +214,18 @@ These scenarios describe expected behavior for M2-R01–M2-R06. Automated verifi
 
 ### Verification status
 
-- All seven scenarios are documented. Automated verification is pending.
-- Integration behavior requires agreed D, M1 and M3 public contracts.
-- Withdrawal rules and the M1 conflict and restriction contract remain open with the affected owners.
-- Automated tests and evidence will be added during implementation.
+- All seven original scenarios are documented. M2 backend and frontend checks, fresh migrations, and cross-module tests ran in [Campus delivery run 49789988946](https://github.com/Hernyg/EIE60029-Project/actions/runs/49789988946); this is not a signed scenario-by-scenario user acceptance record.
+- D and M1 interfaces are implemented and covered by a live write-back check. The M2–M3 cancellation test remains skipped in the default CI configuration; it passed once in an isolated local stack on 16 December with the test-only capability enabled. Its final consumer semantics still need owner review.
+- Applicant editing and withdrawal are implemented and tested under the rules below. An approved Fudan calendar snapshot and production acceptance remain outstanding.
 
-## Proposed editing and concurrency rules (pending team review)
+## Editing and concurrency: original proposals and current implementation
 
-The following rules are proposals for EIE-52 and require team approval before implementation.
+The November proposals below are retained as decision history. Current M2 behavior is: an applicant may edit room, time or purpose while pending, with `expected_version`; a room or time change restarts at stage 1 with the current room-policy snapshot, while a purpose-only change preserves the stage and deadline. An unconfirmed M1 restriction attempt blocks editing. The applicant may request withdrawal while pending, or while approved before the booking starts; completion waits for confirmed M1 source release where needed. The backend rechecks identity, authorization, version, deadline and state. Edit events now retain old/new values only for changed fields; the applicant sees those values, while approvers see the action without the field diff. Exceptions, retention and production acceptance still need owner review.
 
 ### Editing applications
 
 - Applicants may request changes while an application is pending approval, subject to the agreed policy.
-- Changes to the room, time interval or purpose are proposed to restart the approval workflow from the first stage.
+- The original proposal restarted approval for every change; the implemented rule restarts only for room or time changes. Purpose-only edits retain the current stage.
 - Invalid edits must be rejected without changing the existing application or its approval state.
 - Editing an already approved application requires a separate agreed policy. Existing M1 restrictions must not be modified silently.
 - Accepted edits must be recorded for auditing, including the previous and updated values.
@@ -240,12 +239,11 @@ The following rules are proposals for EIE-52 and require team approval before im
 - If M1's response is lost or uncertain, M2 must not report final approval until the actual restriction state is confirmed.
 - Concurrent repair cancellations and room approvals require a coordinated policy with M3.
 
-### Decisions pending team review
+### Remaining decisions and evidence
 
-- Which fields can applicants edit, and during which approval stages?
-- Should every accepted edit restart the approval process?
-- Can an approved reservation be withdrawn or rescheduled?
-- How will application versions and concurrent updates be handled?
-- Which recovery process applies when M1 creates a restriction but M2 does not receive confirmation?
+- Confirm any policy exceptions for room deactivation, substitute approvers, administrator overrides and approved-booking rescheduling. The current implementation does not edit approved bookings.
+- Review retention and any broader visibility of the newly stored edit-field values, especially previous purpose text. M2 currently returns the diff only to the applicant; approved users may still see the action, actor, time, status and version.
+- Confirm M2–M3 cancellation retention, recovery and notification ownership; repeat the isolated live flow on the reviewed release target after agreement. The default CI configuration still skips it.
+- Supply and approve the authoritative Fudan calendar snapshot and correction process before production working-hour mode is accepted.
 
 

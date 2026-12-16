@@ -18,6 +18,7 @@ from sqlalchemy import (
     select,
     update,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.applications import ClassroomApplication
 from app.deadlines import DEVELOPMENT_STAGE_DEADLINE, DeadlineCalculator
@@ -99,6 +100,7 @@ events = Table(
     Column("status", String(24), nullable=False),
     Column("approval_attempt_id", String(32)),
     Column("reason", Text),
+    Column("field_changes", JSONB),
     Index("events_by_application", "application_id", "id"),
 )
 
@@ -184,7 +186,7 @@ class Repository:
             .one()
         )
 
-    def audit(self, action, previous=None, reason=None):
+    def audit(self, action, previous=None, reason=None, *, field_changes=None):
         self.connection.execute(
             insert(events).values(
                 application_id=self.row["application_id"],
@@ -196,6 +198,7 @@ class Repository:
                 status=self.row["status"],
                 approval_attempt_id=self.row["approval_attempt_id"],
                 reason=reason,
+                field_changes=field_changes,
             )
         )
 

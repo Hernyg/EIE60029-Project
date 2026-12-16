@@ -24,7 +24,7 @@
 
 - Add **decision, reason/alternatives, owner, date, reviewers/objections and evidence/task link** beneath the relevant ID; keep unanswered items visible.
 - Record actual privacy/fairness/AI-verification concerns and participating owners' responses for individual reflection; no resolution is claimed yet.
-- Human acceptance precedes commits; ordinary changes need one reviewer, shared/schema/cross-module changes at least two approvals and API consumer review. No implementation or tests performed for this checklist.
+- Human acceptance of AI-generated changes precedes commits. The current root `AGENTS.md` requires at least one other team member's PR approval for every change, including shared, schema and cross-module changes; select an affected owner or API consumer where relevant. A stricter two-approval rule would require a separate team decision and update to `AGENTS.md`. This historical decision checklist is not itself evidence of implementation or tests.
 
 ## 16 December 2026 implementation decisions
 
