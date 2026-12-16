@@ -36,7 +36,7 @@ Order: ascending ID. Limit: 1-100; offset: 0-100000. Invalid pagination gives 42
 
 Errors use `{"error":{"code":"...","message":"..."}}`; validation never echoes passwords. Statuses: 400 conflicting credentials; 401 invalid session; 403 permission, CSRF or password-change denial; 422 invalid input; 429 throttled; 503 database unavailable. An outage grants no access and exposes no connection details. Responses use `Cache-Control: no-store`.
 
-`GET /health/live` is process liveness; `/health/ready` checks the migrated room table. Javid should review catalogue consumption. Cross-service credentials, notification/audit retention, admin/reset operations and WeChat storage remain later contracts.
+`GET /health/live` is process liveness; `/health/ready` checks the migrated room table. Javid should review catalogue consumption. See [room approval for M2](d-m2-approval-api.md) and the [cross-service credential proposal](../../Notes/decisions/eie-48-service-authentication.md). Notification/audit retention, admin/reset operations and WeChat storage remain later contracts.
 
 ### Browser repair integration (EIE-48 / EIE-53)
 

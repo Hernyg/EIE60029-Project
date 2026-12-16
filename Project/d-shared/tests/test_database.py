@@ -16,14 +16,28 @@ def test_seed_rerun_preserves_records_passwords_and_permission_changes(owner):
         connection.execute(text("UPDATE d.users SET active=false WHERE id='user-student'"))
         connection.execute(text("UPDATE d.rooms SET name='Edited room' WHERE id='room-demo-101'"))
         connection.execute(text("DELETE FROM d.role_permissions WHERE role_id='student'"))
+        connection.execute(text("DELETE FROM d.room_approvers WHERE room_id='room-demo-101'"))
+        connection.execute(
+            text("UPDATE d.rooms SET approval_stage_count=1 WHERE id='room-demo-201'")
+        )
     seed(owner, "A-different-synthetic-password!")
     with owner.connect() as connection:
         student = connection.execute(text("SELECT * FROM d.users WHERE id='user-student'"))
         row = student.mappings().one()
         assert row["password_hash"] == original_hash
         assert not row["active"]
-        assert connection.execute(text("SELECT count(*) FROM d.users")).scalar_one() == 8
+        assert connection.execute(text("SELECT count(*) FROM d.users")).scalar_one() == 10
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM d.room_approvers WHERE room_id='room-demo-101'")
+            ).scalar_one()
+            == 0
+        )
         assert connection.execute(text("SELECT count(*) FROM d.rooms")).scalar_one() == 4
+        assert connection.execute(
+            text("""SELECT approval_stage_count, approval_policy_revision
+                FROM d.rooms WHERE id='room-demo-201'""")
+        ).one() == (1, 2)
         assert (
             connection.execute(
                 text("SELECT name FROM d.rooms WHERE id='room-demo-101'")
@@ -49,6 +63,11 @@ def test_seed_rerun_preserves_records_passwords_and_permission_changes(owner):
         "UPDATE d.rooms SET ownership='department', department_id=NULL WHERE id='room-demo-101'",
         "UPDATE d.rooms SET department_id='nonexistent' WHERE id='room-demo-201'",
         "UPDATE d.rooms SET opening_hours='[]' WHERE id='room-demo-101'",
+        "UPDATE d.rooms SET approval_stage_count=3 WHERE id='room-demo-101'",
+        "UPDATE d.rooms SET approval_stage_count=NULL WHERE id='room-demo-101'",
+        "UPDATE d.rooms SET campus_id=NULL WHERE id='room-demo-201'",
+        "INSERT INTO d.room_approvers VALUES ('unknown-room','user-room-approver')",
+        "INSERT INTO d.campus_approvers VALUES ('unknown-campus','user-campus-approver')",
         "INSERT INTO d.sessions VALUES ('x','missing-user',now(),now()+interval '1 day',NULL)",
     ],
 )
@@ -64,6 +83,8 @@ def test_runtime_role_cannot_change_catalogue_or_create_schema(owner, database_u
         for statement in [
             "UPDATE d.users SET active=false",
             "DELETE FROM d.rooms",
+            "DELETE FROM d.room_approvers",
+            "UPDATE d.campus_approvers SET user_id='user-admin'",
             "CREATE SCHEMA forbidden",
         ]:
             with pytest.raises(ProgrammingError):
@@ -83,5 +104,17 @@ def test_versioned_migrations_can_replay_from_empty_schema(database_urls):
         seed(owner, "A-synthetic-migration-password!")
         with owner.connect() as connection:
             assert connection.execute(text("SELECT count(*) FROM d.rooms")).scalar_one() == 4
+        command.downgrade(config, "0002")
+        command.upgrade(config, "head")
+        with owner.connect() as connection:
+            # Existing rooms default to one approval stage until explicitly configured.
+            assert connection.execute(
+                text("""SELECT approval_stage_count, approval_policy_revision, campus_id
+                    FROM d.rooms WHERE id='room-demo-201'""")
+            ).one() == (1, 1, None)
+            assert connection.execute(
+                text("""SELECT permission_id FROM d.role_permissions
+                    WHERE role_id='teacher' ORDER BY permission_id""")
+            ).scalars().all() == ["catalogue.room.read", "classroom.application.submit"]
     finally:
         owner.dispose()

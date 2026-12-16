@@ -19,12 +19,22 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.schemas import ERROR_RESPONSES, Identity, LoginResult, RepairTechnicianList, RoomList
+from app.schemas import (
+    ERROR_RESPONSES,
+    ErrorResult,
+    Identity,
+    LoginResult,
+    RepairTechnicianList,
+    RoomApprovalAuthority,
+    RoomApprovalPolicy,
+    RoomList,
+)
 from app.settings import Settings
 
 ASSETS = Path(__file__).parent / "static"
 SESSION_COOKIE = "campus_session"
 CSRF_COOKIE = "campus_csrf"
+APPROVAL_ERRORS = {**ERROR_RESPONSES, 404: {"model": ErrorResult}}
 
 
 class Error(Exception):
@@ -424,6 +434,100 @@ def create_app(settings=None, clock=None):
             "offset": offset,
         }
 
+    # EIE-69: scopes each service credential may use. Only M2 calls D's approval routes.
+    service_scopes = {
+        "m2": (
+            settings.m2_service_token,
+            {"classroom.approval_policy.read", "classroom.approval_authority.check"},
+        )
+    }
+
+    def service_scope(scope):
+        def verify(request: Request):
+            supplied = request.headers.get("x-service-token", "")
+            for name, (secret, scopes) in service_scopes.items():
+                if (
+                    secret
+                    and 0 < len(supplied) <= 256
+                    and hmac.compare_digest(supplied.encode(), secret.encode())
+                ):
+                    if scope not in scopes:
+                        raise Error(403, "PERMISSION_DENIED", "Service not permitted here.")
+                    return name
+            raise Error(401, "SERVICE_UNAUTHENTICATED", "A valid service credential is required.")
+
+        return Depends(verify)
+
+    def active_classroom(connection, room_id):
+        row = connection.execute(
+            text("""SELECT id, campus_id, approval_stage_count, approval_policy_revision
+                    FROM d.rooms r
+                    WHERE r.id=:room_id AND r.active AND r.booking_modes ? 'whole_room'"""),
+            {"room_id": room_id},
+        ).one_or_none()
+        if row is None:
+            raise Error(404, "ROOM_APPROVAL_POLICY_NOT_FOUND", "Room approval policy unavailable.")
+        return row
+
+    @app.get(
+        "/api/v1/rooms/{room_id}/approval-policy",
+        response_model=RoomApprovalPolicy,
+        responses=APPROVAL_ERRORS,
+    )
+    def approval_policy(
+        room_id: str,
+        service=service_scope("classroom.approval_policy.read"),
+        connection=Depends(database),
+    ):
+        """Service-only: M2 reads the current policy without a user session."""
+        room = active_classroom(connection, room_id)
+        return {
+            "room_id": room.id,
+            "policy_revision": room.approval_policy_revision,
+            "required_stages": list(range(1, room.approval_stage_count + 1)),
+        }
+
+    @app.get(
+        "/api/v1/rooms/{room_id}/approval-authority",
+        response_model=RoomApprovalAuthority,
+        responses=APPROVAL_ERRORS,
+    )
+    def approval_authority(
+        room_id: str,
+        stage: Annotated[int, Query(ge=1, le=2)],
+        service=service_scope("classroom.approval_authority.check"),
+        user=Depends(authenticate),
+        connection=Depends(database),
+    ):
+        """Checks the approver's live permission and room (stage 1) or campus (stage 2).
+
+        The room's current stage count is deliberately not consulted: M2 keeps the stages it
+        captured at submission, so a later policy change cannot strand a pending stage 2.
+        """
+        if user["password_change_required"]:
+            raise Error(403, "PASSWORD_CHANGE_REQUIRED", "Change your password before continuing.")
+        if "classroom.approval.decide" not in user["permissions"]:
+            raise Error(403, "PERMISSION_DENIED", "You cannot act on this approval stage.")
+        room = active_classroom(connection, room_id)
+        if stage == 1:
+            assigned = connection.execute(
+                text("SELECT 1 FROM d.room_approvers WHERE room_id=:room AND user_id=:user"),
+                {"room": room.id, "user": user["id"]},
+            ).first()
+        else:
+            assigned = (
+                room.campus_id is not None
+                and connection.execute(
+                    text(
+                        "SELECT 1 FROM d.campus_approvers WHERE campus_id=:campus AND user_id=:user"
+                    ),
+                    {"campus": room.campus_id, "user": user["id"]},
+                ).first()
+            )
+        if not assigned:
+            raise Error(403, "PERMISSION_DENIED", "You cannot act on this approval stage.")
+        return {"room_id": room.id, "stage": stage, "allowed": True}
+
     @app.get(
         "/api/v1/repair-technicians", response_model=RepairTechnicianList, responses=ERROR_RESPONSES
     )
@@ -496,10 +600,16 @@ def create_app(settings=None, clock=None):
             return RedirectResponse("/", status_code=303)
         return FileResponse(ASSETS.parent / page)
 
-    async def relay(request, token, base_url, prefix, unavailable, extra_headers=None):
-        """Forward a same-origin browser call to a module as a bearer request."""
+    async def relay(
+        request, token, base_url, prefix, unavailable, extra_headers=None, module_errors=False
+    ):
+        """Forward a same-origin browser call to a module as a bearer request.
+
+        With module_errors, a 503 carrying the module's own error envelope is passed through
+        so the page can show the module's retry guidance; other 5xx become `unavailable`.
+        """
         payload = None
-        if request.method == "POST":
+        if request.method in ("POST", "PUT"):
             csrf_guard(request)
             try:
                 payload = await request.json()
@@ -522,6 +632,15 @@ def create_app(settings=None, clock=None):
                 )
             if result.is_success or result.is_client_error:
                 return JSONResponse(result.json(), status_code=result.status_code)
+            if module_errors and result.status_code == 503:
+                body = result.json()
+                error = body.get("error") if isinstance(body, dict) else None
+                if (
+                    isinstance(error, dict)
+                    and set(error) == {"code", "message"}
+                    and all(isinstance(value, str) for value in error.values())
+                ):
+                    return JSONResponse({"error": error}, status_code=503)
         except (httpx.HTTPError, ValueError):
             pass
         raise unavailable
@@ -581,6 +700,34 @@ def create_app(settings=None, clock=None):
             request, token, settings.m1_base_url, "/api/v1/reservations", unavailable, extra
         )
 
+    # EIE-69: M2 classroom applications. Explicit allowlist of the routes the teacher page and
+    # approver dashboard use; M2's service-only repair-coordination routes are not relayed.
+    @app.get("/api/v1/classrooms/applications", include_in_schema=False)
+    @app.post("/api/v1/classrooms/applications", include_in_schema=False)
+    @app.get("/api/v1/classrooms/applications/{application_id}", include_in_schema=False)
+    @app.put("/api/v1/classrooms/applications/{application_id}", include_in_schema=False)
+    @app.get("/api/v1/classrooms/applications/{application_id}/events", include_in_schema=False)
+    @app.post("/api/v1/classrooms/applications/{application_id}/approve", include_in_schema=False)
+    @app.post("/api/v1/classrooms/applications/{application_id}/reject", include_in_schema=False)
+    @app.post("/api/v1/classrooms/applications/{application_id}/withdraw", include_in_schema=False)
+    async def classroom_applications(request: Request, token=Depends(repair_session)):
+        application_id = request.path_params.get("application_id")
+        if application_id is not None and not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", application_id):
+            raise Error(404, "APPLICATION_NOT_FOUND", "Application not found.")
+        unavailable = Error(
+            503,
+            "APPLICATIONS_UNAVAILABLE",
+            "Classroom application service temporarily unavailable.",
+        )
+        return await relay(
+            request,
+            token,
+            settings.m2_base_url,
+            "/api/v1/classrooms",
+            unavailable,
+            module_errors=True,
+        )
+
     app.mount("/static", StaticFiles(directory=ASSETS, check_dir=False), name="static")
 
     def openapi():
@@ -589,6 +736,7 @@ def create_app(settings=None, clock=None):
             schema["components"]["securitySchemes"] = {
                 "SessionCookie": {"type": "apiKey", "in": "cookie", "name": SESSION_COOKIE},
                 "BearerSession": {"type": "http", "scheme": "bearer"},
+                "ServiceToken": {"type": "apiKey", "in": "header", "name": "X-Service-Token"},
             }
             for path, method in [
                 ("/api/v1/auth/me", "get"),
@@ -599,6 +747,11 @@ def create_app(settings=None, clock=None):
                     {"SessionCookie": []},
                     {"BearerSession": []},
                 ]
+            rooms = "/api/v1/rooms/{room_id}"
+            schema["paths"][rooms + "/approval-policy"]["get"]["security"] = [{"ServiceToken": []}]
+            schema["paths"][rooms + "/approval-authority"]["get"]["security"] = [
+                {"ServiceToken": [], "BearerSession": []}
+            ]
             app.openapi_schema = schema
         return app.openapi_schema
 

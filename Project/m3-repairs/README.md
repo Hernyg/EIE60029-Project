@@ -79,7 +79,11 @@ The suite creates a disposable database and creates the `m3_owner`/`m3_app` role
 ## Not done / needs other owners
 
 - M1 integration is now exercised against the real service. Consumer approval and complete team integration acceptance remain review work.
-- **M2 coordination is not implemented** (approved whole-room bookings are not listed or cancelled; no M2 interface exists).
+- **Live M2 coordination is pending.** The draft EIE-48 HTTP client handles ticket-bound
+  conflict pages, technician-authorized commands and service-only recovery reads. Its
+  transport tests use HTTP doubles. Repair start and cancellation do not call it yet.
+  Before wiring it in, agree the final contract and abort policy, persist the operation
+  ID and confirmed scope before POST, and verify recovery against the live services.
 - Dispatch resolves login numbers or internal IDs through D's protected technician directory; inactive/non-technician accounts are rejected. The browser lists technicians by login number. This shared API addition requires Herman's review.
 - Notifications remain in the durable outbox and audit events remain local to M3; D delivery/ingestion interfaces are not available.
 - Optional agent integration is gated on the team's core integration completion; cloud deployment is separate team work.

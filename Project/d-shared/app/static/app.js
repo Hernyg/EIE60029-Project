@@ -128,11 +128,11 @@ $("password-form").addEventListener("submit", async (event) => {
     await api("/api/v1/auth/password", { method: "POST", body: JSON.stringify({
       current_password: $("current-password").value, new_password: $("new-password").value
     }) });
+    csrfToken = "";
+    await start();
     showLogin();
     $("notice").textContent = "Password changed. Log in with your new password.";
     $("notice").hidden = false;
-    csrfToken = "";
-    await start();
   } catch (error) {
     if (error.status === 401) showLogin();
     showError(error.message);

@@ -54,6 +54,7 @@ export function mountRoomPicker(container, request = globalThis.fetch.bind(globa
 
       const { items, total } = await response.json();
       for (const room of items) {
+        if (!room.active || !room.booking_modes?.includes("whole_room")) continue;
         if (roomIds.has(room.id)) continue;
         const option = document.createElement("option");
         option.value = room.id;
@@ -63,7 +64,11 @@ export function mountRoomPicker(container, request = globalThis.fetch.bind(globa
       }
       offset += items.length;
       select.disabled = roomIds.size === 0;
-      status.textContent = select.disabled ? "No rooms in the catalogue." : "";
+      status.textContent = select.disabled
+        ? offset < total
+          ? "No whole-room choices on this page. Load more rooms."
+          : "No available whole-room choices in the catalogue."
+        : "";
       more.textContent = "Load more rooms";
       more.hidden = items.length === 0 || offset >= total;
     } catch {
