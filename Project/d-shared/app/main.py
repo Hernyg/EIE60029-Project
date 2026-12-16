@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import re
@@ -21,6 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.catalogue import register_catalogue_routes
 from app.errors import Error
+from app.notification_delivery import NotificationDispatcher, smtp_configuration
 from app.roles import register_role_routes
 from app.schemas import (
     ERROR_RESPONSES,
@@ -77,13 +79,24 @@ def create_app(settings=None, clock=None):
     engine = create_engine(
         settings.database_url, pool_pre_ping=True, connect_args={"connect_timeout": 3}
     )
+    smtp = smtp_configuration(settings.smtp_config_file)
     hasher = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
     dummy_hash = hasher.hash(secrets.token_urlsafe(32))
 
     @asynccontextmanager
     async def lifespan(app):
-        yield
-        engine.dispose()
+        stop_delivery = asyncio.Event()
+        delivery = None
+        if smtp is not None:
+            dispatcher = NotificationDispatcher(engine, smtp, clock)
+            delivery = asyncio.create_task(dispatcher.run(stop_delivery))
+        try:
+            yield
+        finally:
+            stop_delivery.set()
+            if delivery is not None:
+                await delivery
+            engine.dispose()
 
     app = FastAPI(
         title="Campus D shared service",

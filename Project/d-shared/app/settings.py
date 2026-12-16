@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     m1_service_token: str = Field(default="", repr=False)
     m3_service_token: str = Field(default="", repr=False)
     notification_capture: bool = False
+    smtp_config_file: Path | None = None
     environment: str = "local"
     secure_cookies: bool = False
     session_seconds: int = Field(default=604800, ge=60)
