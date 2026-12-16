@@ -34,6 +34,7 @@ const MESSAGES = {
   SEAT_RESTRICTED: "The room is unavailable for that time.",
   CANCEL_WINDOW_CLOSED: "This booking can no longer be cancelled.",
   INVALID_CHECK_IN_CODE: "That room code is not valid today. Use the code shown in the room.",
+  CHECK_IN_LOCKED: "Too many wrong room codes for this booking. Ask staff in the room for help.",
   CHECK_IN_NOT_OPEN: "Check-in opens 10 minutes before your booking starts.",
   CHECK_IN_CLOSED: "Check-in closed 15 minutes after the start, so the seat was released.",
   NOT_CHECKED_IN: "Check in before checking out, or cancel the booking.",

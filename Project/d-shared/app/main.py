@@ -697,8 +697,15 @@ def create_app(settings=None, clock=None):
         unavailable = Error(
             503, "RESERVATIONS_UNAVAILABLE", "Booking service temporarily unavailable."
         )
+        # module_errors: M1's own 503 (such as CHECK_IN_UNAVAILABLE) reaches the page.
         return await relay(
-            request, token, settings.m1_base_url, "/api/v1/reservations", unavailable, extra
+            request,
+            token,
+            settings.m1_base_url,
+            "/api/v1/reservations",
+            unavailable,
+            extra,
+            module_errors=True,
         )
 
     # EIE-69: M2 classroom applications. Explicit allowlist of the routes the teacher page and

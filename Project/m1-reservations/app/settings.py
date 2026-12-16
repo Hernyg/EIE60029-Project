@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     check_in_secret: str = Field(default="", repr=False)
     check_in_opens_minutes: int = Field(default=10, ge=0)
     no_show_after_minutes: int = Field(default=15, ge=1)
+    # Wrong room codes allowed per booking before check-in is refused (PR 19 review, P-07).
+    check_in_max_failures: int = Field(default=5, ge=1)
     # Escalating bans (M1-R11, requested policy): marks counted in a rolling window; reaching a
     # threshold bans new bookings for that many days. Past the highest threshold, every further
     # step (the lowest threshold, 3) repeats the longest ban (assumption, pending review).

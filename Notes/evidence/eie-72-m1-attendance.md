@@ -55,10 +55,43 @@ Answering Natália's consumer review on Linear:
 | D `pytest`, including Herman's new approval tests and the browser tests | **100 passed** |
 | `ruff check` / `ruff format --check` (M1, D, M2, `Project/tests`) | Passed |
 
+## Fixes for Herman's review of PR 19 (requested changes, 9 Dec; fixed 16 Dec)
+
+P-07 was accepted for the MVP on condition of attempt limiting (item 1).
+
+| Review item | Change | Tests (each failed before the change) |
+| --- | --- | --- |
+| 1. Wrong codes not limited | New migration `m1_0003` adds `bookings.check_in_failures`. Each wrong code is counted and committed; after 5 (`M1_CHECK_IN_MAX_FAILURES`) check-in is refused with `429 CHECK_IN_LOCKED`, even with the right code. The `422` gives `attempts_left`. | `test_five_wrong_codes_lock_check_in_for_that_booking`; `test_wrong_codes_below_the_limit_do_not_block_the_right_one` |
+| 2. A restriction could overwrite a simultaneous check-in or no-show | `Restrictions.create` locks the clashing rows (`FOR UPDATE`) after the room lock, and both its updates check the status they read (`CONFLICTS_CHANGED` if not). | `test_a_restriction_never_overwrites_a_simultaneous_check_in` (reproduced Herman's case A: the student was cancelled); `test_a_restriction_never_overwrites_a_simultaneous_no_show` (case B) |
+| 3. Overdue bookings counted as live until the sweep | One rule, `store.LIVE`: from T+15 an unchecked booking no longer counts in search, previews or the active-booking limit. Booking a seat or placing a restriction first records the room's overdue no-shows (`settle_no_shows`) under the room lock, so the seat-overlap constraint is satisfied and a `cancel` restriction cannot erase a no-show. The sweep now works room by room under the same lock, and it also runs at start-up. | `test_an_overdue_booking_stops_counting_at_t15_before_any_sweep`; `test_a_cancelling_approval_records_the_no_show_instead_of_erasing_it`; `test_the_sweep_catches_up_as_soon_as_m1_starts` |
+| 4. M1's 503 became D's generic outage | D's reservations relay passes module 503 error envelopes through (`module_errors=True`, the mechanism Herman added for M2). | `test_relay_passes_m1_check_in_unavailable_through` |
+| 5. An empty key in `.env` was never filled | `init_local.py` fills empty values of known keys in place, keeping the line ending and `export` form; a rerun is byte-for-byte unchanged. | `test_init_local.py` (2 tests) |
+| Nit: D protections tested for check-in only | Checkout and check-in: no session, a Bearer header, no CSRF token and a foreign Origin are all refused, and nothing reaches M1. | `test_attendance_posts_are_refused_without_csrf_session_or_with_a_bearer` (passed on first run: documents existing behaviour) |
+| Nit: checkout body through D | Contract notes that D's relay needs `{}`. | Inspection |
+| Nit: code changes at midnight mid-window | Check-in accepts the code from when the window opened as well as the current one. | `test_the_code_posted_before_midnight_still_works_just_after` |
+
+Deliberate-defect checks (`eie-dev-tools/mutate_review.py`, each injected alone, files restored and checksummed):
+
+| Injected defect | Caught by |
+| --- | --- |
+| No failure limit | `test_five_wrong_codes_lock_check_in_for_that_booking` |
+| Overdue bookings still live | `test_an_overdue_booking_stops_counting_...`, `test_a_cancelling_approval_records_...` |
+| Restriction does not record overdue no-shows first | `test_a_cancelling_approval_records_...` |
+| The original restriction code (no row lock, unconditional updates) | `test_a_restriction_never_overwrites_a_simultaneous_check_in` |
+
+The no-show race test does not depend on the row lock alone: recording the room's no-shows first already removes that booking from the conflict set. The check-in race test is the one that guards the lock.
+
+| Check (16 Dec, after the fixes) | Result |
+| --- | --- |
+| M1 `pytest` | **91 passed** |
+| D `pytest`, including browser tests in Edge | **104 passed** |
+| `ruff check` / `ruff format` (M1, D) | Passed |
+| Docker Compose: M1 database moved from `m1_0002` to the new `m1_0003`; all services healthy; no errors in the m1 logs | Passed |
+| Live D/M1/M3 tests on Compose | **11 passed** |
+
 ## Limitations
 
 - The live test checks routing and permissions, not timing. A real check-in through the browser needs a booking that starts within 10 minutes during opening hours, and the timing rules are covered by the controllable-clock tests.
 - There is no automated test of check-in and the sweep racing each other. Both use a row lock and a conditional `UPDATE ... WHERE status = 'upcoming'`, so only one can win, but this is not proven by a test.
-- Wrong room codes are not rate-limited.
 - Reminders, bans (M1-R11) and the 480-minute allowance (M1-R12) remain later work.
 - This work was done by an AI coding agent and checked as above. Javid reviews it before committing.

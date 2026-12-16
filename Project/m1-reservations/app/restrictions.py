@@ -7,7 +7,7 @@ that review comments map onto code.
 
 import hmac
 import json
-from datetime import UTC
+from datetime import UTC, timedelta
 
 from sqlalchemy import text
 
@@ -22,6 +22,7 @@ from app.store import (
     overlapping_restrictions,
     restriction_view,
     room_has_seats,
+    settle_no_shows,
 )
 
 SOURCES = ("M2_APPROVAL", "M3_REPAIR")
@@ -39,6 +40,9 @@ class Restrictions:
             "M2_APPROVAL": settings.m2_service_token,
             "M3_REPAIR": settings.m3_service_token,
         }
+
+    def grace(self):
+        return timedelta(minutes=self.settings.no_show_after_minutes)
 
     # ---- service authentication ----------------------------------------------------------
     def caller(self, authorization):
@@ -63,7 +67,9 @@ class Restrictions:
         with self.engine.connect() as conn:
             if not room_has_seats(conn, room_id):
                 raise Error(404, "ROOM_NOT_FOUND", "Room not found.")
-            bookings = conflicting_bookings(conn, room_id, starts_at, ends_at, self.clock())
+            bookings = conflicting_bookings(
+                conn, room_id, starts_at, ends_at, self.clock(), self.grace()
+            )
             restrictions = overlapping_restrictions(conn, room_id, starts_at, ends_at)
         return {
             "room_id": room_id,
@@ -113,8 +119,16 @@ class Restrictions:
                 raise Error(404, "ROOM_NOT_FOUND", "Room not found.")
             lock(conn, LOCK_ROOM, payload.room_id)
             self.check_restriction_rules(conn, source, payload)
+            # Overdue bookings become no-shows first, so a restriction never erases one.
+            settle_no_shows(conn, payload.room_id, now, self.grace())
             bookings = conflicting_bookings(
-                conn, payload.room_id, payload.starts_at, payload.ends_at, now
+                conn,
+                payload.room_id,
+                payload.starts_at,
+                payload.ends_at,
+                now,
+                self.grace(),
+                for_update=True,
             )
             affected = self.resolve_conflicts(conn, source, record_id, payload, bookings, now)
             conn.execute(
@@ -193,21 +207,24 @@ class Restrictions:
             if booking["status"] == "checked_in":
                 # Ended at the restriction time, charged as an early checkout (M1-R12).
                 ended = max(payload.starts_at, booking["starts_at"], now)
-                conn.execute(
+                result = conn.execute(
                     text("""UPDATE m1.bookings SET status = 'completed', ended_at = :ended
-                      WHERE id = :id"""),
+                      WHERE id = :id AND status = 'checked_in'"""),
                     {"ended": ended, "id": booking["id"]},
                 )
                 action, kind = "ended", "booking_ended_by_restriction"
             else:
-                conn.execute(
+                result = conn.execute(
                     text("""UPDATE m1.bookings SET status = 'cancelled', cancelled_at = :now,
                         cancel_reason = 'restriction', cancelled_by_source_module = :source,
                         cancelled_by_source_record_id = :record
-                      WHERE id = :id"""),
+                      WHERE id = :id AND status = 'upcoming'"""),
                     {"now": now, "source": source, "record": record_id, "id": booking["id"]},
                 )
                 action, kind = "cancelled", "booking_cancelled_by_restriction"
+            if result.rowcount != 1:
+                # Defence in depth: the rows are locked, so their status cannot have moved on.
+                raise self.changed(bookings)
             # Outbox in the same transaction; delivery to D is later work (contract section 3).
             conn.execute(
                 text("""INSERT INTO m1.notification_outbox

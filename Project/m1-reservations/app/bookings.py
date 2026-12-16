@@ -14,7 +14,14 @@ from sqlalchemy.exc import IntegrityError
 from app import rules
 from app.clients import Forbidden, Unauthenticated, Unavailable
 from app.errors import Error
-from app.store import ACTIVE, LOCK_ROOM, LOCK_USER, lock, overlapping_restrictions
+from app.store import (
+    LIVE,
+    LOCK_ROOM,
+    LOCK_USER,
+    lock,
+    overlapping_restrictions,
+    settle_no_shows,
+)
 
 MAX_SEARCH_SPAN = timedelta(hours=24)
 
@@ -23,6 +30,10 @@ class Bookings:
     def __init__(self, engine, settings, clock, directory, bans):
         self.engine, self.settings, self.clock = engine, settings, clock
         self.directory, self.bans = directory, bans
+
+    def grace(self):
+        """No check-in by starts_at + grace makes a booking a no-show (M1-R07)."""
+        return timedelta(minutes=self.settings.no_show_after_minutes)
 
     # ---- identity ------------------------------------------------------------------------
     def authenticate(self, authorization):
@@ -80,9 +91,15 @@ class Bookings:
             taken = set(
                 conn.execute(
                     text(f"""SELECT seat_id FROM m1.bookings
-                      WHERE room_id = ANY(:rooms) AND status IN {ACTIVE} AND ends_at > :now
+                      WHERE room_id = ANY(:rooms) AND {LIVE} AND ends_at > :now
                         AND starts_at < :ends AND ends_at > :starts"""),
-                    {"rooms": wanted, "now": now, "starts": starts_at, "ends": ends_at},
+                    {
+                        "rooms": wanted,
+                        "now": now,
+                        "grace": self.grace(),
+                        "starts": starts_at,
+                        "ends": ends_at,
+                    },
                 ).scalars()
             )
             blocked = {
@@ -195,6 +212,9 @@ class Bookings:
                         return 200, original
                 self.check_user_limits(conn, user, starts_at, ends_at, now)
                 lock(conn, LOCK_ROOM, seat["room_id"])
+                # A seat freed by a no-show at T+15 is bookable before the sweep runs; record
+                # the no-show first so the seat-overlap constraint sees the booking as ended.
+                settle_no_shows(conn, seat["room_id"], now, self.grace())
                 self.check_seat(conn, seat, starts_at, ends_at, now)
                 number = conn.execute(text("SELECT nextval('m1.booking_seq')")).scalar_one()
                 booking_id = f"bk-{number:04d}"
@@ -227,8 +247,8 @@ class Bookings:
         own = (
             conn.execute(
                 text(f"""SELECT id, starts_at, ends_at FROM m1.bookings
-              WHERE user_id = :user AND status IN {ACTIVE} AND ends_at > :now"""),
-                {"user": user["id"], "now": now},
+              WHERE user_id = :user AND {LIVE} AND ends_at > :now"""),
+                {"user": user["id"], "now": now, "grace": self.grace()},
             )
             .mappings()
             .all()
@@ -270,9 +290,15 @@ class Bookings:
             raise Error(409, "SEAT_UNAVAILABLE", "This seat is not in service.")
         taken = conn.execute(
             text(f"""SELECT 1 FROM m1.bookings
-              WHERE seat_id = :seat AND status IN {ACTIVE} AND ends_at > :now
+              WHERE seat_id = :seat AND {LIVE} AND ends_at > :now
                 AND starts_at < :ends AND ends_at > :starts LIMIT 1"""),
-            {"seat": seat["id"], "now": now, "starts": starts_at, "ends": ends_at},
+            {
+                "seat": seat["id"],
+                "now": now,
+                "grace": self.grace(),
+                "starts": starts_at,
+                "ends": ends_at,
+            },
         ).first()
         if taken:
             raise Error(409, "SEAT_UNAVAILABLE", "The seat is already booked.")

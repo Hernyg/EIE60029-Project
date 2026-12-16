@@ -4,7 +4,7 @@
 
 ## What was built
 
-- Migration `m1_0003` adds `m1.bans`, at most one ban per triggering mark, and `violations.ban_checked`.
+- Migration `m1_0004` (first written as `m1_0003`; renumbered on 16 Dec after EIE-72 gained its own `m1_0003`) adds `m1.bans`, at most one ban per triggering mark, and `violations.ban_checked`.
 - The sweep checks each new mark in its own transaction, under the student's lock. It counts marks in the rolling 30 days up to the mark: 3, 6 and 9 marks give bans of 7, 14 and 30 days, and every further 3 gives another 30 days. Each ban queues a `booking_ban` notification.
   - **Why the separate transaction:** checking in the no-show transaction could deadlock with the same student re-booking that seat.
   - **Why it's crash-safe:** the check works from `ban_checked`, so a crash between the two steps only delays the ban to the next sweep.
@@ -25,7 +25,7 @@ While writing the tests, a planned "a ban during another ban starts when the fir
 | M1 `pytest` | **91 passed** (82 plus 9 new); also 91 with `PGTZ=UTC` |
 | `ruff check` / `ruff format --check` (M1, D, `Project/tests`) | Passed |
 | D `pytest`, including Edge browser tests and the standing relay route | **56 passed** |
-| Docker Compose: `migrate-m1` upgraded the existing `campus_m1` to `m1_0003`; all services healthy | Passed |
+| Docker Compose: `migrate-m1` upgraded the existing `campus_m1` to the bans revision (then numbered `m1_0003`); all services healthy | Passed |
 | Live D/M1/M3 tests on Compose | **11 passed** |
 | Banner render check in Edge (`eie-dev-tools/ui_bans.py`): the browser's `/me/standing` call answered with sample "2 marks" and "banned" payloads | Warning and banned states shown correctly; search disabled while banned; no page errors |
 
@@ -47,3 +47,18 @@ Each file was restored byte for byte, and the suite passes afterwards.
 - There is no appeal or admin lifting of bans. P-13 retention and anonymisation, and the end-of-semester reset, are not implemented.
 - Notifications are queued in M1's outbox; delivering them needs D.
 - Done by an AI coding agent and checked as above. Javid reviews it before committing.
+
+## Update after the PR 19 review fixes (16 Dec)
+
+EIE-72 changed after Herman's review (`605dfcf`) and was merged into this branch.
+- The bans migration is renumbered `m1_0004` and now follows EIE-72's `m1_0003` (wrong check-in code counter).
+- Merge conflicts, all between the two M1 branches, were resolved by keeping both sides: the sweep's return value (now a count, plus `bans`), the settings (ban rules and the failure limit) and the contract (the Bans section kept).
+- No-shows can now also be recorded when someone books a seat or places a restriction in the room. Their ban check still happens in the sweep, within `M1_SWEEP_SECONDS` (documented in the contract).
+
+| Check | Result |
+| --- | --- |
+| M1 `pytest` | **100 passed** |
+| D `pytest`, including browser tests in Edge | **104 passed** |
+| `ruff check` / `ruff format --check` (M1, D, `Project/tests`) | Passed |
+| Docker Compose: `campus_m1` upgraded from `m1_0003` to `m1_0004`; all services healthy; no errors in the m1 logs | Passed |
+| Live D/M1/M3 tests on Compose | **11 passed** |

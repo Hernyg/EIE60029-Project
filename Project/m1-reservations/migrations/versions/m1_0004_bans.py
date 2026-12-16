@@ -1,7 +1,7 @@
 """EIE-73: escalating booking bans from no-show violation marks (M1-R11).
 
-Revision ID: m1_0003
-Revises: m1_0002
+Revision ID: m1_0004
+Revises: m1_0003
 
 Each ban names the mark that triggered it (unique), so a retried or restarted sweep can neither
 add a second ban nor restart one. `violations.ban_checked` records that a mark's threshold check
@@ -10,8 +10,8 @@ has run; marks recorded before this migration are checked by the next sweep.
 
 from alembic import op
 
-revision = "m1_0003"
-down_revision = "m1_0002"
+revision = "m1_0004"
+down_revision = "m1_0003"
 branch_labels = None
 depends_on = None
 
