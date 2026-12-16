@@ -13,20 +13,16 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 
 from app.errors import Error
+from app.rules import round_up_to_minute
 from app.store import LOCK_ROOM, lock, settle_no_shows
 
 CODE_DIGITS = 6
 
 
-def round_up_to_minute(moment):
-    whole = moment.replace(second=0, microsecond=0)
-    return whole if whole == moment else whole + timedelta(minutes=1)
-
-
 class Attendance:
-    def __init__(self, engine, settings, clock, bookings):
+    def __init__(self, engine, settings, clock, bookings, bans):
         self.engine, self.settings, self.clock = engine, settings, clock
-        self.bookings = bookings
+        self.bookings, self.bans = bookings, bans
 
     # ---- room code (M1-R05, P-07) ---------------------------------------------------------
     def room_code(self, room_id, moment):
@@ -162,4 +158,6 @@ class Attendance:
                   WHERE status = 'checked_in' AND ends_at <= :now"""),
                 {"now": now},
             ).rowcount
-        return {"no_shows": no_shows, "completed": completed}
+        # Separate transactions per mark (EIE-73): see app/bans.py for why.
+        bans = self.bans.check_pending_marks()
+        return {"no_shows": no_shows, "completed": completed, "bans": bans}

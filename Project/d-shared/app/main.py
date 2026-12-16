@@ -743,6 +743,7 @@ def create_app(settings=None, clock=None):
     @app.post("/api/v1/reservations/bookings/{booking_id}/check-in", include_in_schema=False)
     @app.post("/api/v1/reservations/bookings/{booking_id}/checkout", include_in_schema=False)
     @app.get("/api/v1/reservations/rooms/{room_id}/check-in-code", include_in_schema=False)
+    @app.get("/api/v1/reservations/me/standing", include_in_schema=False)
     async def reservations(request: Request, token=Depends(repair_session)):
         booking_id = request.path_params.get("booking_id")
         if booking_id is not None and not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", booking_id):

@@ -30,6 +30,18 @@ class RoomCode(BaseModel):
     code: str
 
 
+class Ban(BaseModel):
+    starts_at: datetime
+    ends_at: datetime
+    level: int
+    marks_in_window: int
+
+
+class Standing(BaseModel):
+    violations_in_window: int
+    ban: Ban | None
+
+
 class Booking(BaseModel):
     id: str
     seat_id: str
