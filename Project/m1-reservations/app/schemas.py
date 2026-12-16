@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool
 
 BookingStatus = Literal["upcoming", "checked_in", "completed", "cancelled", "no_show"]
 OutletType = Literal["none", "fixed", "power_track"]
@@ -11,10 +11,13 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class BookingRequest(Strict):
-    seat_id: str = Field(min_length=1, max_length=64)
+class RebookingRequest(Strict):
     starts_at: AwareDatetime
     ends_at: AwareDatetime
+
+
+class BookingRequest(RebookingRequest):
+    seat_id: str = Field(min_length=1, max_length=64)
 
 
 class CheckInRequest(Strict):
@@ -62,12 +65,31 @@ class BookingList(BaseModel):
     offset: int = Field(ge=0)
 
 
+class OperationsReservation(BaseModel):
+    seat_id: str
+    starts_at: datetime
+    ends_at: datetime
+    status: str
+
+
+class OperationsReservations(BaseModel):
+    items: list[OperationsReservation]
+    total: int
+    limit: int
+    offset: int
+
+
 class Seat(BaseModel):
     id: str
     room_id: str
     number: str
     outlet_type: OutletType
     active: bool
+
+
+class CatalogueSeat(Seat):
+    active: StrictBool
+    room_active: StrictBool
 
 
 class SeatAvailability(Seat):

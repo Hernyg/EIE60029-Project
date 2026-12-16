@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     m2_base_url: str = "http://127.0.0.1:8003"
     # EIE-69: secret M2 sends in X-Service-Token. Empty rejects every M2 service call.
     m2_service_token: str = Field(default="", repr=False)
+    m1_service_token: str = Field(default="", repr=False)
+    m3_service_token: str = Field(default="", repr=False)
+    notification_capture: bool = False
     environment: str = "local"
     secure_cookies: bool = False
     session_seconds: int = Field(default=604800, ge=60)
@@ -57,8 +60,19 @@ class Settings(BaseSettings):
                 port=self.db_port,
                 database=self.db_name,
             ).render_as_string(hide_password=False)
-        if self.m2_service_token and len(self.m2_service_token) < 32:
-            raise ValueError("D_M2_SERVICE_TOKEN must have at least 32 random characters")
+        tokens = {
+            "D_M1_SERVICE_TOKEN": self.m1_service_token,
+            "D_M2_SERVICE_TOKEN": self.m2_service_token,
+            "D_M3_SERVICE_TOKEN": self.m3_service_token,
+        }
+        for name, token in tokens.items():
+            if token and len(token) < 32:
+                raise ValueError(f"{name} must have at least 32 random characters")
+        configured = [token for token in tokens.values() if token]
+        if len(configured) != len(set(configured)):
+            raise ValueError("Configure a distinct token for each service")
+        if self.notification_capture and self.environment != "local":
+            raise ValueError("Synthetic notification capture requires local development")
         if self.environment != "local" and not self.secure_cookies:
             raise ValueError("Secure cookies are required outside local development")
         return self

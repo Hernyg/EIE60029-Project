@@ -33,6 +33,13 @@ def seed(engine, password):
             "student": ["catalogue.room.read"],
             "teacher": ["catalogue.room.read", "classroom.application.submit"],
             "administrator": ["catalogue.room.read"],
+            "system-administrator": [
+                "catalogue.room.read",
+                "catalogue.manage",
+                "rbac.roles.manage",
+                "audit.events.read",
+            ],
+            "operations": ["catalogue.room.read", "reservations.operations.read"],
             "dispatcher": ["catalogue.room.read"],
             "technician": [],
             "no-catalogue": [],
@@ -54,6 +61,8 @@ def seed(engine, password):
             ("student", ["student"]),
             ("teacher", ["teacher"]),
             ("admin", ["administrator"]),
+            ("system-admin", ["system-administrator"]),
+            ("operations", ["operations"]),
             ("dispatcher", ["dispatcher"]),
             ("technician", ["technician"]),
             ("denied", ["no-catalogue"]),
@@ -117,6 +126,24 @@ def seed(engine, password):
                     "campus": campus,
                     "stages": stage_count,
                 },
+            )
+            # Stable IDs match the synthetic seats in M1's transition fixture (EIE-66).
+            connection.execute(
+                text("""INSERT INTO d.seats (id, room_id, number, outlet_type, active)
+                    VALUES (:id, :room_id, :number, :outlet_type, :active)
+                    ON CONFLICT DO NOTHING"""),
+                [
+                    {
+                        "id": f"seat-demo-{number}-{index:02d}",
+                        "room_id": f"room-demo-{number}",
+                        "number": f"{index:02d}",
+                        "outlet_type": outlet,
+                        "active": not (number == "101" and index == 4),
+                    }
+                    for index, outlet in enumerate(
+                        ("fixed", "none", "power_track", "none"), start=1
+                    )
+                ],
             )
         if "user-room-approver" in created_users:
             connection.execute(

@@ -60,3 +60,15 @@ A first attempt at the second defect, which looked only at windows touching the 
 - Teacher exemptions (P-05) are undecided, so the allowance applies to everyone.
 - Students can't yet see their remaining allowance. Adding it to `GET /me/standing` would be a natural next step (P-13).
 - This work was done by an AI coding agent and checked as above.
+
+## Update after merging main through EIE-73 (16 Dec, evening)
+
+Main gained PR 19 (EIE-72) and PR 24 (M1 booking operations). Two documentation conflicts were resolved: the README keeps our M1-R06 row and Herman's M1-R07 row, and the contract drops the "Not yet" line, because reminders are now delivered. Herman's rebooking route calls `Bookings.create`, so bans and the allowance apply to rebookings too.
+
+| Check | Result |
+| --- | --- |
+| M1 `pytest` | **136 passed**, 1 skipped (Herman's live notification test needs a D capture environment) |
+| D `pytest`, including browser tests in Edge | **116 passed** |
+| `ruff check` / `ruff format --check` | Passed |
+| Docker Compose rebuilt (`init_local.py` added `M1_D_SERVICE_TOKEN` and `M3_D_SERVICE_TOKEN`); M1 database at `m1_0004`; all services healthy; no errors in the m1 logs | Passed |
+| Live tests on Compose (`Project/tests`, now 14) | **14 passed**. One first failed with `429` from D's login rate limit and passed when rerun a minute later |

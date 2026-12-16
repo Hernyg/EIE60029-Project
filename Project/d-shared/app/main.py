@@ -19,6 +19,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.catalogue import register_catalogue_routes
+from app.errors import Error
+from app.roles import register_role_routes
 from app.schemas import (
     ERROR_RESPONSES,
     ErrorResult,
@@ -30,16 +33,12 @@ from app.schemas import (
     RoomList,
 )
 from app.settings import Settings
+from app.shared_events import register_shared_event_routes
 
 ASSETS = Path(__file__).parent / "static"
 SESSION_COOKIE = "campus_session"
 CSRF_COOKIE = "campus_csrf"
 APPROVAL_ERRORS = {**ERROR_RESPONSES, 404: {"model": ErrorResult}}
-
-
-class Error(Exception):
-    def __init__(self, status, code, message, headers=None):
-        self.status, self.code, self.message, self.headers = status, code, message, headers
 
 
 class Login(BaseModel):
@@ -434,12 +433,16 @@ def create_app(settings=None, clock=None):
             "offset": offset,
         }
 
-    # EIE-69: scopes each service credential may use. Only M2 calls D's approval routes.
+    # A caller's credential identifies its service and allowed operations.
+    event_scopes = {"audit.events.write", "notifications.write"}
+    catalogue_scopes = {"catalogue.room.read", "catalogue.seat.read"}
     service_scopes = {
+        "m1": (settings.m1_service_token, event_scopes | catalogue_scopes),
         "m2": (
             settings.m2_service_token,
-            {"classroom.approval_policy.read", "classroom.approval_authority.check"},
-        )
+            event_scopes | {"classroom.approval_policy.read", "classroom.approval_authority.check"},
+        ),
+        "m3": (settings.m3_service_token, event_scopes | catalogue_scopes),
     }
 
     def service_scope(scope):
@@ -457,6 +460,12 @@ def create_app(settings=None, clock=None):
             raise Error(401, "SERVICE_UNAUTHENTICATED", "A valid service credential is required.")
 
         return Depends(verify)
+
+    register_shared_event_routes(
+        app, database, authenticate, service_scope, clock, settings.notification_capture
+    )
+    register_catalogue_routes(app, database, authenticate, service_scope, csrf_guard, audit)
+    register_role_routes(app, database, authenticate, csrf_guard, audit)
 
     def active_classroom(connection, room_id):
         row = connection.execute(
@@ -582,6 +591,22 @@ def create_app(settings=None, clock=None):
     def index():
         return FileResponse(ASSETS / "index.html")
 
+    @app.get("/admin", include_in_schema=False)
+    def administration(request: Request, connection=Depends(database)):
+        if not request.cookies.get(SESSION_COOKIE):
+            return RedirectResponse("/", status_code=303)
+        try:
+            user = authenticate(request, connection)
+        except Error as exc:
+            if exc.status != 401:
+                raise
+            return RedirectResponse("/", status_code=303)
+        if user["password_change_required"]:
+            return RedirectResponse("/", status_code=303)
+        if not {"catalogue.manage", "rbac.roles.manage"}.intersection(user["permissions"]):
+            raise Error(403, "PERMISSION_DENIED", "Administration requires management permission.")
+        return FileResponse(ASSETS.parent / "admin.html")
+
     def repair_session(request: Request, connection=Depends(database)):
         token = request.cookies.get(SESSION_COOKIE)
         if not token or "authorization" in request.headers:
@@ -673,9 +698,13 @@ def create_app(settings=None, clock=None):
         return module_page(request, connection, "bookings.html")
 
     @app.get("/api/v1/reservations/availability", include_in_schema=False)
+    @app.get(
+        "/api/v1/reservations/operations/rooms/{room_id}/reservations", include_in_schema=False
+    )
     @app.get("/api/v1/reservations/bookings", include_in_schema=False)
     @app.post("/api/v1/reservations/bookings", include_in_schema=False)
     @app.get("/api/v1/reservations/bookings/{booking_id}", include_in_schema=False)
+    @app.post("/api/v1/reservations/bookings/{booking_id}/rebook", include_in_schema=False)
     @app.post("/api/v1/reservations/bookings/{booking_id}/cancel", include_in_schema=False)
     @app.post("/api/v1/reservations/bookings/{booking_id}/check-in", include_in_schema=False)
     @app.post("/api/v1/reservations/bookings/{booking_id}/checkout", include_in_schema=False)
@@ -686,7 +715,7 @@ def create_app(settings=None, clock=None):
         if booking_id is not None and not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", booking_id):
             raise Error(404, "BOOKING_NOT_FOUND", "Booking not found.")
         room_id = request.path_params.get("room_id")
-        if room_id is not None and not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", room_id):
+        if room_id is not None and not re.fullmatch(r"[a-zA-Z0-9-]{1,64}", room_id):
             raise Error(404, "ROOM_NOT_FOUND", "Room not found.")
         extra = {}
         key = request.headers.get("idempotency-key")
@@ -750,6 +779,22 @@ def create_app(settings=None, clock=None):
                 ("/api/v1/auth/me", "get"),
                 ("/api/v1/rooms", "get"),
                 ("/api/v1/auth/logout", "post"),
+                ("/api/v1/audit-events", "get"),
+                ("/api/v1/seats/{seat_id}", "get"),
+                ("/api/v1/admin/rooms", "get"),
+                ("/api/v1/admin/rooms", "post"),
+                ("/api/v1/admin/rooms/{room_id}", "patch"),
+                ("/api/v1/admin/rooms/{room_id}/opening-hours", "put"),
+                ("/api/v1/admin/rooms/{room_id}/active", "put"),
+                ("/api/v1/admin/rooms/{room_id}/seats", "get"),
+                ("/api/v1/admin/rooms/{room_id}/seats", "post"),
+                ("/api/v1/admin/seats/{seat_id}", "patch"),
+                ("/api/v1/admin/seats/{seat_id}/active", "put"),
+                ("/api/v1/admin/roles", "get"),
+                ("/api/v1/admin/roles", "post"),
+                ("/api/v1/admin/roles/{role_id}/permissions", "put"),
+                ("/api/v1/admin/roles/{role_id}/members/{user_id}", "put"),
+                ("/api/v1/admin/roles/{role_id}/members/{user_id}", "delete"),
             ]:
                 schema["paths"][path][method]["security"] = [
                     {"SessionCookie": []},
@@ -760,6 +805,19 @@ def create_app(settings=None, clock=None):
             schema["paths"][rooms + "/approval-authority"]["get"]["security"] = [
                 {"ServiceToken": [], "BearerSession": []}
             ]
+            schema["paths"]["/api/v1/internal/audit-events"]["post"]["security"] = [
+                {"ServiceToken": [], "BearerSession": []},
+                {"ServiceToken": []},
+            ]
+            schema["paths"]["/api/v1/internal/notifications"]["post"]["security"] = [
+                {"ServiceToken": []}
+            ]
+            for path in (
+                "/api/v1/internal/seats/{seat_id}",
+                "/api/v1/internal/rooms/{room_id}",
+                "/api/v1/internal/rooms/{room_id}/seats",
+            ):
+                schema["paths"][path]["get"]["security"] = [{"ServiceToken": []}]
             app.openapi_schema = schema
         return app.openapi_schema
 

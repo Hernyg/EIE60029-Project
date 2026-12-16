@@ -51,10 +51,10 @@ The suite creates a disposable database and the `m1_owner`/`m1_app` roles if mis
 | M1-R04 teacher exemptions | Open policy (P-05); teachers currently follow student limits |
 | M1-R05 check-in with daily room code | Done (EIE-72). The code's format and display owner are a proposal pending Herman (P-07) |
 | M1-R06 checkout | Checkout and automatic completion done (EIE-72). Early checkout returns unused allowance time (EIE-75) |
-| M1-R07 no-show cancellation | Done (EIE-72): seat freed, one violation recorded, notification queued. T−15/T+10 reminders need D notification delivery |
+| M1-R07 reminders and no-show cancellation | Queues T−15 and T+10 reminders and records T+15 no-shows with one violation and a notification. The notification worker can forward events to D. |
 | M1-R11 bans | Done (EIE-73): 3/6/9 marks in 30 days give 7/14/30-day bans, enforced first on new bookings and shown on `/bookings`. Behaviour past 9 marks is an assumption pending review |
-| M1-R08 rebooking a previous seat | History list only |
-| M1-R09 operations views and statistics | Not implemented |
-| Seat catalogue in D; notification delivery; `D_ADMIN` deactivation | Need D (Herman) |
-| HTML screens | Seat search, booking, own history, cancel, check-in and checkout at D's `/bookings` page; administrators see today's room codes there (EIE-66, EIE-72). No operations or statistics screens yet |
-| M2 integration | M2 is in progress (EIE-71); endpoints, `M2_APPROVAL` rules and `M2_REPAIR_CANCELLED` (PR 18) are ready |
+| M1-R08 rebooking a previous seat | Own history and same-seat rebooking on D's `/bookings` page or through the M1 API. |
+| M1-R09 operations views and statistics | Date and room reservation view on D's `/bookings` page with `reservations.operations.read`. P-14 utilization and rate definitions await review. |
+| Seat catalogue in D and deactivation | Search uses the current D catalogue, and create and rebook revalidate it. |
+| HTML screens | D's booking page supports search, booking, history, rebooking, cancellation, check-in, checkout, administrator room codes and the privileged operations view. |
+| M2 integration | M2 uses the M1 restriction API for classroom approvals. |

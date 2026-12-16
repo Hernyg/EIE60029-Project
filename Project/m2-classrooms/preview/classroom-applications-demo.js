@@ -10,6 +10,8 @@ const applications = scenario === "empty" ? [] : Array.from({ length: 23 }, (_, 
   ends_at: hoursFromNow(74 + index * 4),
   purpose: `Sample classroom request ${index + 1}`,
   status: statuses[index % statuses.length],
+  stage_deadline: statuses[index % statuses.length].startsWith("pending_") ? hoursFromNow(24) : null,
+  approval_attempt_id: null,
   pending_action: null,
   rejection_reason: index % statuses.length === 3 ? "Room needed for maintenance" : null,
   version: index + 1,
@@ -56,6 +58,7 @@ async function request(path, options = {}) {
     const created = {
       ...payload, application_id: `sample-${applications.length + 1}`,
       status: "pending_level_1", pending_action: null, rejection_reason: null, version: 1,
+      stage_deadline: hoursFromNow(24), approval_attempt_id: null,
     };
     applications.unshift(created);
     history.set(created.application_id, [{ at: new Date().toISOString(), action: "submitted", reason: null }]);
@@ -73,6 +76,49 @@ async function request(path, options = {}) {
   }
   const application = applications.find((item) => item.application_id === id);
   if (!application) return response(404, { error: { code: "APPLICATION_NOT_FOUND" } });
+  if (parts.length === 4 && options.method === "PUT") {
+    const payload = JSON.parse(options.body);
+    if (scenario === "stale-edit" || payload.expected_version !== application.version) {
+      return response(409, { error: { code: "STALE_APPLICATION" } });
+    }
+    if (!application.status.startsWith("pending_") || application.pending_action) {
+      return response(409, { error: { code: "INVALID_TRANSITION" } });
+    }
+    const restarted = payload.room_id !== application.room_id
+      || Date.parse(payload.starts_at) !== Date.parse(application.starts_at)
+      || Date.parse(payload.ends_at) !== Date.parse(application.ends_at);
+    Object.assign(application, payload, {
+      version: application.version + 1,
+      status: restarted ? "pending_level_1" : application.status,
+      stage_deadline: restarted ? hoursFromNow(24) : application.stage_deadline,
+    });
+    delete application.expected_version;
+    history.get(id).push({
+      at: new Date().toISOString(), action: restarted ? "edited_restarted" : "edited", reason: null,
+    });
+    return response(200, application);
+  }
+  if (parts[4] === "withdraw" && options.method === "POST") {
+    const payload = JSON.parse(options.body);
+    if (payload.expected_version !== application.version) {
+      return response(409, { error: { code: "STALE_APPLICATION" } });
+    }
+    if (application.status === "approved" && Date.parse(application.starts_at) <= Date.now()) {
+      return response(409, { error: { code: "BOOKING_STARTED" } });
+    }
+    if (scenario === "release-pending") {
+      application.pending_action = "withdrawn";
+      application.version += 1;
+      history.get(id).push({ at: new Date().toISOString(), action: "withdrawn_requested", reason: null });
+      return response(503, { error: { code: "M1_UNAVAILABLE" } });
+    }
+    application.status = "withdrawn";
+    application.pending_action = null;
+    application.stage_deadline = null;
+    application.version += 1;
+    history.get(id).push({ at: new Date().toISOString(), action: "withdrawn", reason: null });
+    return response(200, application);
+  }
   if (parts[4] === "events") {
     if (failFirstHistory) {
       failFirstHistory = false;

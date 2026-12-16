@@ -62,3 +62,19 @@ EIE-72 changed after Herman's review (`605dfcf`) and was merged into this branch
 | `ruff check` / `ruff format --check` (M1, D, `Project/tests`) | Passed |
 | Docker Compose: `campus_m1` upgraded from `m1_0003` to `m1_0004`; all services healthy; no errors in the m1 logs | Passed |
 | Live D/M1/M3 tests on Compose | **11 passed** |
+
+## Update after merging main with PR 19 and PR 24 (16 Dec, evening)
+
+Herman merged PR 19 (EIE-72) and PR 24 (M1 booking operations: notification delivery to D, reminders, rebooking, catalogue revalidation, operations view). Four conflicts were resolved, keeping both sides:
+- `app/main.py` wiring: D client with Herman's service token and his `Notifications`, plus our `Bans`.
+- D `bookings.js` declarations: Herman's `pending` and `rebooking`, plus our `banned`. This also restores the `let pending` declaration, which an EIE-73 edit had overwritten by mistake.
+- The M1 README: Herman's newer rows, with our M1-R11 row.
+- The contract: our Bans section; reminders are no longer "not yet".
+
+Herman's notification worker forwards every outbox kind to D, and D accepts any template name, so `booking_ban` notifications are delivered without further changes.
+
+| Check | Result |
+| --- | --- |
+| M1 `pytest` | **112 passed**, 1 skipped (Herman's live notification test needs a D capture environment) |
+| D `pytest`, including browser tests in Edge | **116 passed** |
+| `ruff check` / `ruff format --check` (M1, D, `Project/tests`) | Passed |
