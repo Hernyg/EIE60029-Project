@@ -1,0 +1,33 @@
+services:
+  db:
+    ports: !reset []
+  migrate:
+    command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
+    environment:
+      D_SEED_PASSWORD: ""
+  migrate-m1:
+    command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
+  migrate-m3:
+    command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
+  d:
+    environment:
+      D_ENVIRONMENT: production
+      D_ORIGIN: ${CAMPUS_PUBLIC_ORIGIN:-}
+      D_SECURE_COOKIES: "true"
+      D_WORKING_CALENDAR_FILE: /etc/campus/working-calendar.json
+      D_WORKING_CALENDAR_REQUIRED: "true"
+    volumes:
+      - type: bind
+        source: ${CAMPUS_WORKING_CALENDAR_PATH:?Set the approved working calendar path}
+        target: /etc/campus/working-calendar.json
+        read_only: true
+        bind:
+          create_host_path: false
+  m1:
+    ports: !reset []
+  m2:
+    ports: !reset []
+    environment:
+      M2_DEADLINE_MODE: working_hours
+  m3:
+    ports: !reset []
