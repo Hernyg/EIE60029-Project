@@ -25,3 +25,9 @@
 - Add **decision, reason/alternatives, owner, date, reviewers/objections and evidence/task link** beneath the relevant ID; keep unanswered items visible.
 - Record actual privacy/fairness/AI-verification concerns and participating owners' responses for individual reflection; no resolution is claimed yet.
 - Human acceptance precedes commits; ordinary changes need one reviewer, shared/schema/cross-module changes at least two approvals and API consumer review. No implementation or tests performed for this checklist.
+
+## 16 December 2026 implementation decisions
+
+- **SH-04 catalogue status.** Block new bookings after a room or seat is disabled. Preserve existing bookings and their normal check-in, history and cancellation access. Reactivation permits new bookings under the ordinary rules. Coordinator decision recorded, pending affected-owner review.
+- **SH-05 repair recovery.** After an uncertain M2 cancellation response, M3 retains its protection until M2 confirms the matching operation's outcome. Missing or pending status keeps the repair protected. Preserve the technician's original confirmation and service ownership during recovery. Coordinator decision recorded, pending affected-owner review.
+- **EIE-72 attendance environment.** Keep the M1 room-code secret and the M2-to-D service token. The two configuration files were locally tested against current main. Both application capabilities need their own key.

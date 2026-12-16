@@ -19,6 +19,8 @@ from seeds.demo import seed
 LOCAL = dotenv_values(Path(__file__).resolve().parents[2] / ".env")
 # Synthetic test-only M2 -> D service credential (EIE-69); never a deployed secret.
 M2_SERVICE_TOKEN = "synthetic-m2-service-token-" + "x" * 16
+M1_SERVICE_TOKEN = "synthetic-m1-to-d-" + "x" * 26
+M3_SERVICE_TOKEN = "synthetic-m3-to-d-" + "x" * 26
 
 
 class Clock:
@@ -88,6 +90,8 @@ def application(owner, database_urls, clock):
         csrf_secret="test-key-" * 8,
         origin="http://testserver",
         m2_service_token=M2_SERVICE_TOKEN,
+        m1_service_token=M1_SERVICE_TOKEN,
+        m3_service_token=M3_SERVICE_TOKEN,
     )
     app = create_app(settings=settings, clock=clock)
     yield app

@@ -55,6 +55,7 @@ def test_html_login_rooms_logout_and_xss_safety(running_service, owner):
         page.get_by_label("Password", exact=True).fill("Synthetic-test-password-123!")
         page.get_by_role("button", name="Log in", exact=True).click()
         expect(page.get_by_role("heading", name="Room catalogue")).to_be_visible()
+        expect(page.get_by_role("link", name="Administration")).not_to_be_visible()
         expect(page.get_by_role("table")).to_contain_text(malicious_name)
         assert page.locator("tbody img").count() == 0
         assert page.evaluate("window.injected") is None
@@ -67,6 +68,43 @@ def test_html_login_rooms_logout_and_xss_safety(running_service, owner):
         expect(page.get_by_label("Login number")).to_be_visible()
         page.reload()
         expect(page.get_by_role("table")).not_to_be_visible()
+        browser.close()
+
+
+def test_system_admin_manages_draft_room_seat_and_custom_role(running_service):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 500, "height": 950})
+        page.goto(running_service + "/admin")
+        expect(page.get_by_role("heading", name="Log in to continue")).to_be_visible()
+        page.get_by_label("Login number").fill("DEMO-SYSTEM-ADMIN-001")
+        page.get_by_label("Password", exact=True).fill("Synthetic-test-password-123!")
+        page.get_by_role("button", name="Log in", exact=True).click()
+        page.get_by_role("link", name="Administration").click()
+        expect(page.get_by_role("heading", name="Administration")).to_be_visible()
+        page.get_by_text("Register a room", exact=True).click()
+        page.get_by_label("Building", exact=True).fill("Old library")
+        page.get_by_label("Room number", exact=True).fill("208B")
+        page.get_by_label("Room name", exact=True).fill("Archive study room")
+        page.get_by_role("button", name="Register room").click()
+        expect(page.get_by_role("status")).to_contain_text("Room registered")
+        page.get_by_label("Seat number").fill("A-01")
+        page.get_by_label("Power outlet").select_option("fixed")
+        page.get_by_role("button", name="Register seat").click()
+        expect(page.get_by_role("status")).to_contain_text("Seat registered")
+        page.get_by_role("button", name="Activate seat", exact=True).click()
+        expect(page.get_by_role("status")).to_contain_text("Seat activated.")
+        page.get_by_role("button", name="Activate room", exact=True).click()
+        expect(page.get_by_role("status")).to_contain_text("Room activated.")
+        page.get_by_role("button", name="Deactivate room", exact=True).click()
+        expect(page.get_by_role("status")).to_contain_text("Room deactivated.")
+        page.get_by_label("New role ID").fill("catalogue-helper")
+        page.get_by_label("View the room catalogue").check()
+        page.get_by_role("button", name="Create role").click()
+        expect(page.get_by_role("status")).to_contain_text("Role created")
+        expect(page.get_by_role("combobox", name="Custom role", exact=True)).to_have_value(
+            "catalogue-helper"
+        )
         browser.close()
 
 

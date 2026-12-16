@@ -87,5 +87,11 @@ dd { margin: 0; overflow-wrap: anywhere; }
 /* Seat bookings (uses the shared select, #notice and .badge rules above) */
 .search-card select, .controls select { margin-bottom: 0; }
 .search-card select { padding: 12px; }
+#rebook-dialog { width: min(26rem, calc(100% - 2rem)); padding: 24px; border: 1px solid #dfe5dc; border-radius: 12px; color: inherit; }
+#rebook-dialog::backdrop { background: rgb(20 39 30 / .45); }
+#rebook-dialog h2 { margin-bottom: 14px; }
+#rebook-error { color: #7b3428; }
+#operations-form { flex-wrap: wrap; align-items: flex-end; }
+#operations-form input { margin: 0; padding: 10px; }
 @media (max-width: 800px) { .search-card { grid-template-columns: 1fr 1fr; } .search-card .wide, .search-card button { grid-column: 1 / -1; } .list-heading { flex-wrap: wrap; } }
 @media (min-width: 801px) and (max-width: 1100px) { .search-card { grid-template-columns: repeat(3, 1fr); } .search-card .wide { grid-column: span 2; } }
