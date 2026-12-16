@@ -121,9 +121,10 @@ def test_room_approver_can_decide_but_generic_admin_cannot_load_the_queue():
             expect(detail.get_by_text("Approval recorded.", exact=True)).to_be_visible()
 
             teacher.reload()
+            # List rows show room, time and status only; the rejected twin is not "Approved".
             teacher.locator("#application-list .application-row").filter(
-                has_text=f"{prefix} approve"
-            ).click()
+                has_text="Approved"
+            ).first.click()
             expect(approved.get_by_text("Approved", exact=True)).to_be_visible()
             approved.get_by_role("button", name="Withdraw application").click()
             approved.get_by_role("button", name="Confirm withdrawal").click()
