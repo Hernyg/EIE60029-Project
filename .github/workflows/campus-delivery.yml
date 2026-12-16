@@ -78,6 +78,10 @@ jobs:
           for module in d-shared m1-reservations m2-classrooms m3-repairs; do
             (
               cd "$module"
+              # Unit tests build their own settings; keep the stack's runtime M2_ secrets out.
+              if [ "$module" = m2-classrooms ]; then
+                unset $(compgen -e | grep '^M2_' | grep -vx M2_TEST_DATABASE_URL)
+              fi
               uv sync --locked
               uv run --locked ruff check .
               uv run --locked ruff format --check .
