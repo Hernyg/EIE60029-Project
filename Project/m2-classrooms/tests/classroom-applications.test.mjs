@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   applicationClient, applicationPayloadFromValues, applicationStatusLabel, applicationStatusTone,
   CAMPUS_TIME_ZONE, campusTimeToIso, formatCampusTime,
+  applicantActions, campusTimeInput,
 } from "../app/classroom-applications.js";
 
 function withClientTimeZone(zone, callback) {
@@ -22,6 +23,31 @@ const entered = new Map([
   ["ends_at", "2027-01-06T10:30"],
   ["purpose", "Lecture"],
 ]);
+
+test("only offers applicant actions valid for the current snapshot", () => {
+  const now = Date.parse("2027-01-06T01:00:00Z");
+  const active = { status: "pending_level_2", version: 4, starts_at: "2027-01-06T02:00:00Z" };
+  assert.deepEqual(applicantActions(active, now), { edit: true, withdraw: true });
+  assert.deepEqual(applicantActions({ ...active, approval_attempt_id: "attempt" }, now),
+    { edit: false, withdraw: true });
+  assert.deepEqual(applicantActions({ ...active, pending_action: "withdrawn" }, now),
+    { edit: false, withdraw: false });
+  assert.deepEqual(applicantActions({ ...active, stage_deadline: active.starts_at }, now),
+    { edit: true, withdraw: true });
+  assert.deepEqual(applicantActions({ ...active, stage_deadline: "2027-01-06T01:00:00Z" }, now),
+    { edit: false, withdraw: false });
+  assert.deepEqual(applicantActions({ ...active, status: "approved" }, now),
+    { edit: false, withdraw: true });
+  assert.deepEqual(applicantActions({ ...active, status: "approved", starts_at: "2027-01-06T01:00:00Z" }, now),
+    { edit: false, withdraw: false });
+});
+
+test("pre-fills edits from an instant in Shanghai wall time", () => {
+  const time = "2027-01-06T01:15:30Z";
+  for (const zone of ["UTC", "America/New_York", "Asia/Shanghai"]) {
+    assert.equal(withClientTimeZone(zone, () => campusTimeInput(time)), "2027-01-06T09:15:30");
+  }
+});
 
 test("shows pending terminal operations and repair cancellations accurately", () => {
   assert.equal(

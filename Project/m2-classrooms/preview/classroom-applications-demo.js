@@ -73,6 +73,27 @@ async function request(path, options = {}) {
   }
   const application = applications.find((item) => item.application_id === id);
   if (!application) return response(404, { error: { code: "APPLICATION_NOT_FOUND" } });
+  const editing = options.method === "PUT" && parts.length === 4;
+  const withdrawing = options.method === "POST" && parts[4] === "withdraw";
+  if (editing || withdrawing) {
+    const { expected_version, ...payload } = JSON.parse(options.body);
+    if (expected_version !== application.version) {
+      return response(409, { error: { code: "STALE_APPLICATION" } });
+    }
+    const scheduleChanged = editing && ["room_id", "starts_at", "ends_at"].some((field) => (
+      field === "room_id"
+        ? payload[field] !== application[field]
+        : Date.parse(payload[field]) !== Date.parse(application[field])
+    ));
+    if (withdrawing) application.status = "withdrawn";
+    if (editing) Object.assign(application, payload);
+    if (scheduleChanged) application.status = "pending_level_1";
+    application.version += 1;
+    history.get(id).unshift({
+      at: new Date().toISOString(), action: editing ? "edited" : "withdrawn", reason: null,
+    });
+    return response(200, application);
+  }
   if (parts[4] === "events") {
     if (failFirstHistory) {
       failFirstHistory = false;

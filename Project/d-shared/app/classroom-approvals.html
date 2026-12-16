@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Campus · Classroom approvals</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/classrooms/assets/classroom-applications.css">
+  <link rel="stylesheet" href="/classrooms/assets/approver-dashboard.css">
+  <script type="module" src="/static/classrooms.js"></script>
+</head>
+<body class="classroom-page approver-page">
+  <header class="topbar">
+    <a class="brand" href="/">Campus<span>Resource platform</span></a>
+    <div id="account"><a href="/">Rooms</a><button id="logout" type="button" class="secondary">Log out</button></div>
+  </header>
+  <main id="approver-dashboard">
+    <div class="page-heading">
+      <h1>Classroom approvals</h1>
+    </div>
+    <section class="panel" aria-labelledby="approval-queue-heading">
+      <h2 id="approval-queue-heading">Approval queue</h2>
+      <form id="approval-queue-form">
+        <div id="approval-room-picker"></div>
+        <label>Approval stage
+          <select name="stage" required>
+            <option value="1">Stage 1 · room administrator</option>
+            <option value="2">Stage 2 · campus space administrator</option>
+          </select>
+        </label>
+        <button type="submit" disabled>Load approval queue</button>
+      </form>
+      <p id="approval-queue-notice" role="status"></p>
+      <ul id="approval-queue-list" class="application-list"></ul>
+      <button id="approval-queue-more" type="button" class="secondary" hidden>Load more</button>
+    </section>
+    <section class="panel" aria-labelledby="approval-detail-heading">
+      <h2 id="approval-detail-heading">Application details</h2>
+      <div id="approval-detail"><p>Select an application to review.</p></div>
+    </section>
+  </main>
+  <footer>Campus Resource Service Platform</footer>
+</body>
+</html>
