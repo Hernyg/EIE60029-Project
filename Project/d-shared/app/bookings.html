@@ -77,6 +77,7 @@
             <option value="checked_in">Checked in</option>
             <option value="completed">Completed</option>
             <option value="cancelled">Cancelled</option>
+            <option value="no_show">No-show</option>
           </select>
           <button id="refresh" class="secondary">Refresh</button>
         </div>
@@ -95,6 +96,19 @@
         <span id="page-number"></span>
         <button id="next" class="secondary" disabled>Next</button>
       </nav>
+    </section>
+    <section id="codes-panel" aria-labelledby="codes-title" hidden>
+      <p class="eyebrow">Room displays</p>
+      <h1 id="codes-title">Today's check-in codes</h1>
+      <p class="description">Show each room's code at its entrance. Students enter it to check in from 10 minutes before their booking until 15 minutes after the start; without a check-in by then, the seat is released and a no-show is recorded.</p>
+      <div class="list-heading"><span id="codes-date" aria-live="polite"></span></div>
+      <div class="table-wrap">
+        <table>
+          <caption class="sr-only">Check-in code for each room today</caption>
+          <thead><tr><th>Room</th><th>Code</th></tr></thead>
+          <tbody id="codes"></tbody>
+        </table>
+      </div>
     </section>
     <section id="operations" class="section-gap" aria-labelledby="operations-title" hidden>
       <h2 id="operations-title">Reservation operations</h2>

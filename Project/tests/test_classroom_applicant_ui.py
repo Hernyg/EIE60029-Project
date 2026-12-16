@@ -57,8 +57,8 @@ def test_teacher_creates_edits_and_withdraws_through_the_shared_browser_relay():
             expect(detail.get_by_text(changed, exact=True)).to_be_visible()
             expect(detail.get_by_text("Awaiting room administrator")).to_be_visible()
 
-            page.once("dialog", lambda dialog: dialog.accept())
             detail.get_by_role("button", name="Withdraw application").click()
+            detail.get_by_role("button", name="Confirm withdrawal").click()
             expect(detail.get_by_text("Withdrawn", exact=True)).to_be_visible()
             expect(detail.get_by_role("button", name="Edit application")).to_have_count(0)
 
@@ -120,10 +120,13 @@ def test_room_approver_can_decide_but_generic_admin_cannot_load_the_queue():
             detail.get_by_role("button", name="Approve application").click()
             expect(detail.get_by_text("Approval recorded.", exact=True)).to_be_visible()
 
-            approved.get_by_role("button", name="Refresh details").click()
+            teacher.reload()
+            teacher.locator("#application-list .application-row").filter(
+                has_text=f"{prefix} approve"
+            ).click()
             expect(approved.get_by_text("Approved", exact=True)).to_be_visible()
-            teacher.once("dialog", lambda dialog: dialog.accept())
             approved.get_by_role("button", name="Withdraw application").click()
+            approved.get_by_role("button", name="Confirm withdrawal").click()
             expect(approved.get_by_text("Withdrawn", exact=True)).to_be_visible()
         finally:
             browser.close()

@@ -1,3 +1,4 @@
+import logging
 import threading
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -11,6 +12,7 @@ from pydantic import AwareDatetime
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.attendance import Attendance
 from app.bookings import Bookings
 from app.clients import DirectoryClient
 from app.errors import Error
@@ -23,15 +25,18 @@ from app.schemas import (
     Booking,
     BookingList,
     BookingRequest,
+    CheckInRequest,
     OperationsReservations,
     OutletType,
     RebookingRequest,
     RestrictionRequest,
+    RoomCode,
     Seat,
 )
 from app.settings import Settings
 
-STATUS_FILTER = Query(pattern="^(upcoming|checked_in|completed|cancelled)$")
+STATUS_FILTER = Query(pattern="^(upcoming|checked_in|completed|cancelled|no_show)$")
+logger = logging.getLogger(__name__)
 SOURCE_PATH = "{source_module}/{source_record_id}"
 
 
@@ -47,22 +52,44 @@ def create_app(settings=None, clock=None, http=None):
     directory = DirectoryClient(settings.d_base_url, http, settings.d_service_token)
     bookings = Bookings(engine, settings, clock, directory)
     restrictions = Restrictions(engine, settings, clock)
+    attendance = Attendance(engine, settings, clock, bookings)
     notifications = Notifications(engine, settings, clock)
 
     @asynccontextmanager
     async def lifespan(app):
         stop = threading.Event()
-        worker = None
+        workers = []
+        if settings.sweep_seconds:
+
+            def loop():
+                # Run at once on start-up, so no-shows missed during an outage are settled
+                # before M2 or M3 see them as conflicts, then every interval.
+                while True:
+                    try:
+                        attendance.sweep()
+                    except Exception as exc:
+                        # No connection strings, user data or credentials in logs.
+                        logger.error("M1 sweep failed (%s); retrying.", type(exc).__name__)
+                    if stop.wait(settings.sweep_seconds):
+                        break
+
+            workers.append(threading.Thread(target=loop, name="m1-sweep", daemon=True))
         if settings.notification_poll_seconds:
-            worker = threading.Thread(
-                target=notifications.run, args=(stop, http), name="m1-notifications", daemon=True
+            workers.append(
+                threading.Thread(
+                    target=notifications.run,
+                    args=(stop, http),
+                    name="m1-notifications",
+                    daemon=True,
+                )
             )
+        for worker in workers:
             worker.start()
         try:
             yield
         finally:
             stop.set()
-            if worker is not None:
+            for worker in workers:
                 worker.join()
             if owns_http:
                 http.close()
@@ -76,6 +103,7 @@ def create_app(settings=None, clock=None, http=None):
         redoc_url=None,
     )
     app.state.bookings, app.state.restrictions = bookings, restrictions
+    app.state.attendance = attendance
     app.state.notifications = notifications
 
     @app.exception_handler(Error)
@@ -192,6 +220,33 @@ def create_app(settings=None, clock=None, http=None):
     )
     def cancel_booking(booking_id: str, who: User):
         return bookings.cancel(who, booking_id)
+
+    # ---- attendance (EIE-72: M1-R05, M1-R06, M1-R07) -------------------------------------
+    @app.post(
+        "/api/v1/bookings/{booking_id}/check-in",
+        response_model=Booking,
+        responses=ERROR_RESPONSES,
+    )
+    def check_in(booking_id: str, payload: CheckInRequest, who: User):
+        return attendance.check_in(who, booking_id, payload.code)
+
+    @app.post(
+        "/api/v1/bookings/{booking_id}/checkout", response_model=Booking, responses=ERROR_RESPONSES
+    )
+    def checkout(booking_id: str, who: User):
+        return attendance.checkout(who, booking_id)
+
+    @app.get(
+        "/api/v1/rooms/{room_id}/check-in-code", response_model=RoomCode, responses=ERROR_RESPONSES
+    )
+    def room_code(room_id: str, who: User):
+        return attendance.code_for_display(who, room_id)
+
+    @app.post("/api/v1/maintenance/sweep", responses=ERROR_RESPONSES)
+    def run_sweep(who: User):
+        if "administrator" not in who["roles"]:
+            raise Error(403, "PERMISSION_DENIED", "Only administrators run the sweep.")
+        return attendance.sweep()
 
     @app.get(
         "/api/v1/operations/rooms/{room_id}/reservations",

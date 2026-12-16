@@ -26,9 +26,16 @@
 .classroom-page #application-detail { line-height: 1.6; overflow-wrap: anywhere; }
 .classroom-page #application-detail h3 { margin-bottom: 5px; }
 .classroom-page #application-detail ol { padding-left: 22px; }
-.classroom-page .applicant-actions { margin: 16px 0; }
-.classroom-page .applicant-actions > button { margin-right: 8px; }
-.classroom-page .applicant-actions form { margin: 12px 0; max-width: 520px; }
+.classroom-page .application-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0; }
+.classroom-page .application-actions > form, .classroom-page .application-actions > div { flex-basis: 100%; }
+.classroom-page .application-edit-form { max-width: 690px; }
+.classroom-page .application-edit-form label { display: block; margin-bottom: 16px; }
+.classroom-page .application-edit-form input, .classroom-page .application-edit-form textarea { display: block; width: 100%; }
+.classroom-page .application-edit-form button, .classroom-page .withdraw-confirmation button { margin-right: 10px; }
+.classroom-page .action-feedback { padding: 12px 14px; border-radius: 6px; background: #f3f5f2; }
+.classroom-page .action-feedback[data-state="success"] { background: #e9f4ea; color: #245038; }
+.classroom-page .action-feedback[data-state="warning"] { background: #fff3d6; color: #765312; }
+.classroom-page .action-feedback[data-state="error"] { background: #fff2ec; color: #7b3428; }
 .classroom-page .error-text { color: #7b3428; }
 @media (max-width: 700px) {
   .classroom-page .time-fields, .classroom-page .application-row { grid-template-columns: 1fr; }

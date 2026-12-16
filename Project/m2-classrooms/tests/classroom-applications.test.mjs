@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   applicationClient, applicationPayloadFromValues, applicationStatusLabel, applicationStatusTone,
-  CAMPUS_TIME_ZONE, campusTimeToIso, formatCampusTime,
-  applicantActions, campusTimeInput,
+  CAMPUS_TIME_ZONE, campusTimeToIso, campusDateTimeInput, formatCampusTime,
+  canEditApplication, canWithdrawApplication, withdrawAfterConfirmation,
 } from "../app/classroom-applications.js";
 
 function withClientTimeZone(zone, callback) {
@@ -23,31 +23,6 @@ const entered = new Map([
   ["ends_at", "2027-01-06T10:30"],
   ["purpose", "Lecture"],
 ]);
-
-test("only offers applicant actions valid for the current snapshot", () => {
-  const now = Date.parse("2027-01-06T01:00:00Z");
-  const active = { status: "pending_level_2", version: 4, starts_at: "2027-01-06T02:00:00Z" };
-  assert.deepEqual(applicantActions(active, now), { edit: true, withdraw: true });
-  assert.deepEqual(applicantActions({ ...active, approval_attempt_id: "attempt" }, now),
-    { edit: false, withdraw: true });
-  assert.deepEqual(applicantActions({ ...active, pending_action: "withdrawn" }, now),
-    { edit: false, withdraw: false });
-  assert.deepEqual(applicantActions({ ...active, stage_deadline: active.starts_at }, now),
-    { edit: true, withdraw: true });
-  assert.deepEqual(applicantActions({ ...active, stage_deadline: "2027-01-06T01:00:00Z" }, now),
-    { edit: false, withdraw: false });
-  assert.deepEqual(applicantActions({ ...active, status: "approved" }, now),
-    { edit: false, withdraw: true });
-  assert.deepEqual(applicantActions({ ...active, status: "approved", starts_at: "2027-01-06T01:00:00Z" }, now),
-    { edit: false, withdraw: false });
-});
-
-test("pre-fills edits from an instant in Shanghai wall time", () => {
-  const time = "2027-01-06T01:15:30Z";
-  for (const zone of ["UTC", "America/New_York", "Asia/Shanghai"]) {
-    assert.equal(withClientTimeZone(zone, () => campusTimeInput(time)), "2027-01-06T09:15:30");
-  }
-});
 
 test("shows pending terminal operations and repair cancellations accurately", () => {
   assert.equal(
@@ -184,4 +159,86 @@ test("requests an approver's room history including completed applications", asy
     paths[0],
     "/api/v1/applications?room_id=room+1&stage=2&include_completed=true&limit=20&offset=20",
   );
+});
+
+test("lifecycle controls follow current state and booking cutoff", () => {
+  const now = Date.parse("2027-01-06T00:00:00Z");
+  const pending = {
+    application_id: "app-1", status: "pending_level_2", version: 3,
+    stage_deadline: "2027-01-07T00:00:00Z", starts_at: "2027-01-08T00:00:00Z",
+    pending_action: null, approval_attempt_id: null,
+  };
+  assert.equal(canEditApplication(pending, now), true);
+  assert.equal(canWithdrawApplication(pending, now), true);
+  assert.equal(canEditApplication({ ...pending, approval_attempt_id: "attempt-1" }, now), false);
+  assert.equal(canWithdrawApplication({ ...pending, approval_attempt_id: "attempt-1" }, now), true);
+  assert.equal(canEditApplication({ ...pending, stage_deadline: "2027-01-06T00:00:00Z" }, now), false);
+  assert.equal(canWithdrawApplication({ ...pending, stage_deadline: "2027-01-06T00:00:00Z" }, now), false);
+  assert.equal(canEditApplication({ ...pending, pending_action: "withdrawn" }, now), false);
+  assert.equal(canWithdrawApplication({ ...pending, pending_action: "withdrawn" }, now), false);
+  for (const status of ["rejected", "withdrawn", "expired", "repair_cancelled"]) {
+    assert.equal(canEditApplication({ ...pending, status }, now), false);
+    assert.equal(canWithdrawApplication({ ...pending, status }, now), false);
+  }
+  assert.equal(canEditApplication({ ...pending, status: "approved" }, now), false);
+  assert.equal(canWithdrawApplication({ ...pending, status: "approved" }, now), true);
+  assert.equal(canWithdrawApplication({ ...pending, status: "approved", starts_at: "2027-01-06T00:00:00Z" }, now), false);
+});
+
+test("edit prefill preserves Shanghai wall time under UTC and Shanghai devices", () => {
+  for (const zone of ["UTC", "Asia/Shanghai", "America/New_York"]) {
+    assert.equal(withClientTimeZone(zone, () => campusDateTimeInput("2027-01-06T01:00:00Z")),
+      "2027-01-06T09:00");
+  }
+  const payload = applicationPayloadFromValues(new Map([
+    ["room_id", "room-demo-201"],
+    ["starts_at", campusDateTimeInput("2027-01-06T01:00:00Z")],
+    ["ends_at", campusDateTimeInput("2027-01-06T02:30:00Z")],
+    ["purpose", "Updated lecture"],
+  ]));
+  assert.deepEqual(payload, {
+    room_id: "room-demo-201", starts_at: "2027-01-06T01:00:00.000Z",
+    ends_at: "2027-01-06T02:30:00.000Z", purpose: "Updated lecture",
+  });
+});
+
+test("purpose-only edits preserve stored seconds instead of restarting approval", () => {
+  const original = {
+    starts_at: "2027-01-06T01:00:37.123Z",
+    ends_at: "2027-01-06T02:30:41.456Z",
+  };
+  for (const zone of ["UTC", "Asia/Shanghai"]) {
+    const payload = withClientTimeZone(zone, () => applicationPayloadFromValues(new Map([
+      ["room_id", "room-demo-101"],
+      ["starts_at", campusDateTimeInput(original.starts_at)],
+      ["ends_at", campusDateTimeInput(original.ends_at)],
+      ["purpose", "Updated lecture"],
+    ]), original));
+    assert.equal(payload.starts_at, original.starts_at);
+    assert.equal(payload.ends_at, original.ends_at);
+  }
+});
+
+test("withdrawal needs confirmation and sends the selected version once", async () => {
+  const calls = [];
+  const application = { application_id: "app-1", version: 7 };
+  const client = { withdraw: async (...args) => { calls.push(args); return { status: "withdrawn" }; } };
+  assert.equal(await withdrawAfterConfirmation(application, false, client), null);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await withdrawAfterConfirmation(application, true, client), { status: "withdrawn" });
+  assert.deepEqual(calls, [["app-1", 7]]);
+});
+
+test("edit and withdrawal surface stale versions and uncertain M1 release", async () => {
+  const stale = applicationClient(async () => ({
+    ok: false, status: 409, json: async () => ({ error: { code: "STALE_APPLICATION" } }),
+  }));
+  await assert.rejects(stale.edit("app-1", applicationPayloadFromValues(entered), 3), /Refresh its details/);
+  await assert.rejects(stale.withdraw("app-1", 3), /Refresh its details/);
+  const uncertain = applicationClient(async () => ({
+    ok: false, status: 503, json: async () => ({ error: { code: "M1_UNAVAILABLE" } }),
+  }));
+  await assert.rejects(uncertain.withdraw("app-1", 3), /hold could not be confirmed/);
+  assert.equal(applicationStatusLabel({ status: "approved", pending_action: "withdrawn" }),
+    "Withdrawal pending");
 });

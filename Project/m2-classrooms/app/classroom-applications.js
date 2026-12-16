@@ -51,19 +51,6 @@ function campusWallClock(instant) {
   return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
 }
 
-export function campusTimeInput(instant) {
-  return new Date(campusWallClock(instant)).toISOString().slice(0, 19);
-}
-
-export function applicantActions(application, now = Date.now()) {
-  const ready = Number.isInteger(application.version) && !application.pending_action;
-  const pending = ready && ["pending_level_1", "pending_level_2"].includes(application.status)
-    && (!application.stage_deadline || Date.parse(application.stage_deadline) > now);
-  const futureBooking = ready && application.status === "approved"
-    && Date.parse(application.starts_at) > now;
-  return { edit: pending && !application.approval_attempt_id, withdraw: pending || futureBooking };
-}
-
 export function campusTimeToIso(value) {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(value));
   if (!match) return null;
@@ -88,13 +75,44 @@ export function formatCampusTime(value) {
   }).format(new Date(value))} ${CAMPUS_TIME_LABEL}`;
 }
 
-export function applicationPayloadFromValues(values) {
+export function campusDateTimeInput(value) {
+  const parts = Object.fromEntries(
+    campusParts.formatToParts(new Date(value)).map(({ type, value: part }) => [type, part]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
+export function canEditApplication(application, now = Date.now()) {
+  return ["pending_level_1", "pending_level_2"].includes(application.status)
+    && !application.pending_action && !application.approval_attempt_id
+    && Number.isInteger(application.version)
+    && Date.parse(application.stage_deadline) > now;
+}
+
+export function canWithdrawApplication(application, now = Date.now()) {
+  if (application.pending_action || !Number.isInteger(application.version)) return false;
+  if (["pending_level_1", "pending_level_2"].includes(application.status)) {
+    return Date.parse(application.stage_deadline) > now;
+  }
+  return application.status === "approved" && Date.parse(application.starts_at) > now;
+}
+
+export async function withdrawAfterConfirmation(application, confirmed, client) {
+  if (!confirmed) return null;
+  return client.withdraw(application.application_id, application.version);
+}
+
+export function applicationPayloadFromValues(values, original = null) {
   const roomId = String(values.get("room_id") || "").trim();
   const purpose = String(values.get("purpose") || "").trim();
   const startInput = String(values.get("starts_at") || "");
   const endInput = String(values.get("ends_at") || "");
-  const startsAt = campusTimeToIso(startInput);
-  const endsAt = campusTimeToIso(endInput);
+  // datetime-local has minute precision. Preserve the exact stored instant when
+  // a teacher leaves a prefilled edit field unchanged.
+  const startsAt = original && startInput === campusDateTimeInput(original.starts_at)
+    ? original.starts_at : campusTimeToIso(startInput);
+  const endsAt = original && endInput === campusDateTimeInput(original.ends_at)
+    ? original.ends_at : campusTimeToIso(endInput);
 
   const invalid = (field, message) => Object.assign(new Error(message), { field });
   if (!roomId) throw invalid("room_id", "Choose a classroom.");
@@ -244,6 +262,7 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
   let busy = false;
   let refreshQueued = false;
   let selectedDetail = 0;
+  const activeOperations = new Set();
 
   const catalogue = roomRequest || (() => Promise.reject(new Error("Catalogue connection unavailable")));
   const roomPicker = mountRoomPicker(root.querySelector("#room-picker"), catalogue);
@@ -256,119 +275,6 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
     target.hidden = false;
     target.dataset.state = "error";
     target.classList.add("error-text");
-  }
-
-  function actionButton(text) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "secondary";
-    button.textContent = text;
-    return button;
-  }
-
-  function editField(name, labelText, value, type) {
-    const label = document.createElement("label");
-    const input = document.createElement(type ? "input" : "textarea");
-    if (type) {
-      input.type = type;
-      input.step = "1";
-    }
-    input.name = name;
-    input.required = true;
-    input.value = value;
-    label.append(labelText, input);
-    return label;
-  }
-
-  function appendApplicantActions(application, currentDetail) {
-    const id = application.application_id;
-    const allowed = applicantActions(application);
-    const controls = document.createElement("div");
-    controls.className = "applicant-actions";
-    const status = paragraph(document, "");
-    status.role = "status";
-    status.hidden = true;
-    const edit = actionButton("Edit application");
-    const withdraw = actionButton("Withdraw application");
-    const refresh = actionButton("Refresh details");
-    const actions = [refresh];
-    if (allowed.edit) actions.unshift(edit);
-    if (allowed.withdraw) actions.unshift(withdraw);
-    controls.append(...actions, status);
-    detail.append(controls);
-    refresh.addEventListener("click", () => showDetail(id));
-
-    let submitting = false;
-    async function perform(change, save) {
-      if (submitting) return;
-      submitting = true;
-      for (const button of actions) button.disabled = true;
-      if (save) save.disabled = true;
-      status.hidden = true;
-      try {
-        await change();
-        await loadList(true);
-        if (currentDetail === selectedDetail) await showDetail(id);
-      } catch (error) {
-        if (currentDetail === selectedDetail) showError(status, error);
-      } finally {
-        submitting = false;
-        for (const button of actions) button.disabled = false;
-        if (save) save.disabled = false;
-      }
-    }
-
-    withdraw.addEventListener("click", () => {
-      if (document.defaultView.confirm("Withdraw this classroom application?")) {
-        perform(() => client.withdraw(id, application.version));
-      }
-    });
-    edit.addEventListener("click", () => {
-      const editor = document.createElement("form");
-      const room = document.createElement("div");
-      const initialStart = campusTimeInput(application.starts_at);
-      const initialEnd = campusTimeInput(application.ends_at);
-      const start = editField("starts_at", "Starts at (Shanghai time)", initialStart, "datetime-local");
-      const end = editField("ends_at", "Ends at (Shanghai time)", initialEnd, "datetime-local");
-      const purpose = editField("purpose", "Purpose", application.purpose);
-      const save = actionButton("Save changes");
-      save.type = "submit";
-      const close = actionButton("Cancel edit");
-      editor.append(
-        room, start, end, purpose,
-        paragraph(document, "Changing the room or time restarts approval."),
-        save, " ", close,
-      );
-      const picker = mountRoomPicker(room, catalogue, { initialRoom: application.room_id });
-      controls.insertBefore(editor, status);
-      edit.hidden = true;
-      withdraw.hidden = true;
-      purpose.querySelector("textarea").focus();
-      close.addEventListener("click", () => {
-        if (submitting) return;
-        editor.remove();
-        status.hidden = true;
-        edit.hidden = false;
-        withdraw.hidden = false;
-        edit.focus();
-      });
-      editor.addEventListener("submit", (event) => {
-        event.preventDefault();
-        if (picker.select.disabled) return;
-        try {
-          const payload = applicationPayload(editor);
-          for (const field of ["starts_at", "ends_at"]) {
-            if (campusTimeInput(payload[field]) === campusTimeInput(application[field])) {
-              payload[field] = application[field];
-            }
-          }
-          perform(() => client.edit(id, payload, application.version), save);
-        } catch (error) {
-          showError(status, error);
-          editor.elements.namedItem(error.field)?.focus();
-        }
-      });
-    });
   }
 
   async function loadList(reset = false) {
@@ -429,7 +335,7 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
     }
   }
 
-  async function showDetail(id) {
+  async function showDetail(id, feedback = null) {
     const currentDetail = ++selectedDetail;
     detail.replaceChildren(paragraph(document, "Loading application details…"));
     try {
@@ -449,6 +355,12 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
       );
       const purpose = paragraph(document, application.purpose);
       detail.replaceChildren(heading, status, period, purpose);
+      if (feedback) {
+        const message = paragraph(document, feedback.message, "action-feedback");
+        message.role = "status";
+        message.dataset.state = feedback.state;
+        detail.append(message);
+      }
       detail.append(paragraph(document, `Application ID: ${application.application_id}`));
       if (application.stage_deadline) {
         detail.append(paragraph(document, `Current approval deadline: ${formatTime(application.stage_deadline)}`));
@@ -459,10 +371,175 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
       if (application.pending_action) {
         detail.append(paragraph(
           document,
-          `Waiting to complete ${application.pending_action}. Refresh for an update.`,
+          application.pending_action === "withdrawn"
+            ? "Withdrawal requested. Waiting for M1 to confirm that the room hold was released or never created."
+            : `Waiting to complete ${application.pending_action}. Refresh for an update.`,
         ));
       }
-      appendApplicantActions(application, currentDetail);
+
+      const actions = document.createElement("div");
+      actions.className = "application-actions";
+      detail.append(actions);
+
+      async function performAction(action, successMessage) {
+        if (activeOperations.has(id)) return;
+        activeOperations.add(id);
+        for (const button of actions.querySelectorAll("button")) button.disabled = true;
+        const selectionAtStart = selectedDetail;
+        let resultFeedback;
+        try {
+          const result = await action();
+          resultFeedback = successMessage(result);
+        } catch (error) {
+          resultFeedback = { message: error.message, state: "error" };
+        } finally {
+          activeOperations.delete(id);
+        }
+        await loadList(true);
+        if (selectedDetail === selectionAtStart) await showDetail(id, resultFeedback);
+      }
+
+      function renderActions() {
+        actions.replaceChildren();
+        if (activeOperations.has(id)) {
+          actions.append(paragraph(document, "Updating this application…"));
+          return;
+        }
+        if (application.pending_action === "withdrawn") {
+          const refresh = document.createElement("button");
+          refresh.type = "button";
+          refresh.className = "secondary";
+          refresh.textContent = "Refresh withdrawal status";
+          refresh.addEventListener("click", async () => {
+            refresh.disabled = true;
+            await loadList(true);
+            await showDetail(id);
+          });
+          actions.append(refresh);
+          return;
+        }
+        if (canEditApplication(application)) {
+          const edit = document.createElement("button");
+          edit.type = "button";
+          edit.className = "secondary";
+          edit.textContent = "Edit application";
+          edit.addEventListener("click", () => showEditForm());
+          actions.append(edit);
+        }
+        if (canWithdrawApplication(application)) {
+          const withdraw = document.createElement("button");
+          withdraw.type = "button";
+          withdraw.className = "secondary";
+          withdraw.textContent = "Withdraw application";
+          withdraw.addEventListener("click", () => showWithdrawalConfirmation());
+          actions.append(withdraw);
+        }
+      }
+
+      function showEditForm() {
+        const editForm = document.createElement("form");
+        editForm.className = "application-edit-form";
+        const roomContainer = document.createElement("div");
+        const picker = mountRoomPicker(roomContainer, roomRequest || (() => Promise.reject(
+          new Error("Catalogue connection unavailable")
+        )));
+        const times = document.createElement("div");
+        times.className = "time-fields";
+        for (const [name, caption, value] of [
+          ["starts_at", "Starts at (Shanghai time)", application.starts_at],
+          ["ends_at", "Ends at (Shanghai time)", application.ends_at],
+        ]) {
+          const label = document.createElement("label");
+          label.textContent = caption;
+          const input = document.createElement("input");
+          input.type = "datetime-local";
+          input.name = name;
+          input.required = true;
+          input.value = campusDateTimeInput(value);
+          label.append(input);
+          times.append(label);
+        }
+        const purposeLabel = document.createElement("label");
+        purposeLabel.textContent = "Purpose";
+        const purposeInput = document.createElement("textarea");
+        purposeInput.name = "purpose";
+        purposeInput.rows = 4;
+        purposeInput.required = true;
+        purposeInput.value = application.purpose;
+        purposeLabel.append(purposeInput);
+        const hint = paragraph(document,
+          "Changing the room or time restarts approval at stage 1. A purpose-only edit keeps the current stage.",
+          "time-hint");
+        const editNotice = paragraph(document, "");
+        editNotice.role = "status";
+        const save = document.createElement("button");
+        save.type = "submit";
+        save.textContent = "Save changes";
+        save.disabled = true;
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "secondary";
+        cancel.textContent = "Cancel edit";
+        cancel.addEventListener("click", renderActions);
+        editForm.append(roomContainer, times, purposeLabel, hint, editNotice, save, cancel);
+        actions.replaceChildren(editForm);
+        picker.ready.then(() => {
+          if (currentDetail !== selectedDetail) return;
+          picker.selectRoom(application.room_id);
+          save.disabled = false;
+        });
+        editForm.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          if (save.disabled || activeOperations.has(id)) return;
+          let payload;
+          try {
+            payload = applicationPayloadFromValues(new FormData(editForm), application);
+          } catch (error) {
+            showError(editNotice, error);
+            editForm.elements.namedItem(error.field)?.focus();
+            return;
+          }
+          const restarted = payload.room_id !== application.room_id
+            || Date.parse(payload.starts_at) !== Date.parse(application.starts_at)
+            || Date.parse(payload.ends_at) !== Date.parse(application.ends_at);
+          await performAction(
+            () => client.edit(id, payload, application.version),
+            () => ({
+              message: restarted
+                ? "Changes saved. Approval restarted at stage 1."
+                : "Changes saved. The approval stage is unchanged.",
+              state: "success",
+            }),
+          );
+        });
+      }
+
+      function showWithdrawalConfirmation() {
+        const confirmation = document.createElement("div");
+        confirmation.className = "withdraw-confirmation";
+        confirmation.append(paragraph(document,
+          application.status === "approved"
+            ? "Withdraw this approved booking? Completion waits until M1 confirms the room hold is released."
+            : "Withdraw this pending application? The request cannot be undone."));
+        const confirm = document.createElement("button");
+        confirm.type = "button";
+        confirm.textContent = "Confirm withdrawal";
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "secondary";
+        cancel.textContent = "Keep application";
+        cancel.addEventListener("click", renderActions);
+        confirm.addEventListener("click", () => performAction(
+          () => withdrawAfterConfirmation(application, true, client),
+          (result) => result.pending_action === "withdrawn"
+            ? { message: "Withdrawal requested. Waiting for M1 to confirm the room hold.", state: "warning" }
+            : { message: "Application withdrawn.", state: "success" },
+        ));
+        confirmation.append(confirm, cancel);
+        actions.replaceChildren(confirmation);
+      }
+
+      renderActions();
 
       const historyHeading = document.createElement("h4");
       historyHeading.textContent = "Decision history";

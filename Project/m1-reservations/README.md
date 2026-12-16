@@ -49,12 +49,12 @@ The suite creates a disposable database and the `m1_owner`/`m1_app` roles if mis
 | --- | --- |
 | M1-R03 / M1-R12 rolling 480-minute allowance (`ALLOWANCE_EXCEEDED`) | Not implemented; only the two-active-booking limit is enforced |
 | M1-R04 teacher exemptions | Open policy (P-05); teachers currently follow student limits |
-| M1-R05 check-in with daily room code | Not implemented (`checked_in` state exists for restriction handling) |
-| M1-R06 checkout and early-checkout refunds | Not implemented |
-| M1-R07 reminders and no-show cancellation | T−15 and T+10 queueing and optional D intake are implemented. T+15 cancellation and its violation rely on attendance PR [#19](https://github.com/Hernyg/EIE60029-Project/pull/19). |
+| M1-R05 check-in with daily room code | Done (EIE-72). The code's format and display owner are a proposal pending Herman (P-07) |
+| M1-R06 checkout | Checkout and automatic completion done (EIE-72). Returning unused time depends on the M1-R12 allowance |
+| M1-R07 reminders and no-show cancellation | Queues T−15 and T+10 reminders and records T+15 no-shows with one violation and a notification. The notification worker can forward events to D. |
 | M1-R11 escalating bans | In progress separately in EIE-73. |
 | M1-R08 rebooking a previous seat | Own history and same-seat rebooking on D's `/bookings` page or through the M1 API. |
 | M1-R09 operations views and statistics | Date and room reservation view on D's `/bookings` page with `reservations.operations.read`. P-14 utilization and rate definitions await review. |
-| Seat catalogue in D; notification delivery; `D_ADMIN` deactivation | Need D (Herman) |
-| HTML screens | D's `/bookings` page supports seat search, booking, own history, cancellation, rebooking and the privileged reservation operations view. Attendance browser controls are in PR [#19](https://github.com/Hernyg/EIE60029-Project/pull/19). |
-| M2 integration | M2 has no implementation; endpoints and `M2_APPROVAL` rules are ready |
+| Seat catalogue in D and deactivation | Search uses the current D catalogue, and create and rebook revalidate it. |
+| HTML screens | D's booking page supports search, booking, history, rebooking, cancellation, check-in, checkout, administrator room codes and the privileged operations view. |
+| M2 integration | M2 uses the M1 restriction API for classroom approvals. |

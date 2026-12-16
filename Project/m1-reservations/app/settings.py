@@ -33,6 +33,17 @@ class Settings(BaseSettings):
     booking_window_hours: int = Field(default=72, ge=1)
     max_active_bookings: int = Field(default=2, ge=1)
     cancel_grace_minutes: int = Field(default=15, ge=0)
+    # Attendance (M1-R05..R07, P-06, P-07). Check-in is open from `check_in_opens_minutes`
+    # before the start until `no_show_after_minutes` after it (exclusive); after that the
+    # sweep marks the booking a no-show. Room codes are derived from this secret; an empty
+    # secret disables check-in (fail closed).
+    check_in_secret: str = Field(default="", repr=False)
+    check_in_opens_minutes: int = Field(default=10, ge=0)
+    no_show_after_minutes: int = Field(default=15, ge=1)
+    # Wrong room codes allowed per booking before check-in is refused (PR 19 review, P-07).
+    check_in_max_failures: int = Field(default=5, ge=1)
+    # 0 disables the background sweep (tests call it directly with a controllable clock).
+    sweep_seconds: int = Field(default=0, ge=0)
 
     @property
     def migration_url(self):
