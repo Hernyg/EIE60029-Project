@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     m1_base_url: str = "http://127.0.0.1:8001"
     # Placeholder: the service credential is still open (M1 proposal, SH-03).
     m1_service_token: str = Field(default="", repr=False)
+    m2_base_url: str = ""
+    m2_service_token: str = Field(default="", repr=False)
     http_timeout_seconds: float = Field(default=3.0, gt=0)
     # Ayman selected draft defaults on 17 November 2026; affected-owner review remains pending.
     acceptance_hours: int = Field(default=48, ge=1)

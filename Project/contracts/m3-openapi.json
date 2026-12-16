@@ -225,9 +225,26 @@
       "StartRequest": {
         "additionalProperties": false,
         "properties": {
+          "classroom_conflict_token": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classroom Conflict Token"
+          },
           "confirm_cancellations": {
             "default": false,
             "title": "Confirm Cancellations",
+            "type": "boolean"
+          },
+          "confirm_classroom_cancellations": {
+            "default": false,
+            "title": "Confirm Classroom Cancellations",
             "type": "boolean"
           },
           "conflict_token": {
