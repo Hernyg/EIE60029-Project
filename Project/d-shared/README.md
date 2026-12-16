@@ -22,15 +22,17 @@ Startup waits for PostgreSQL, applies migrations, inserts missing synthetic fixt
 | Login | Initial behavior |
 | --- | --- |
 | `DEMO-STUDENT-001` | Student, room read |
-| `DEMO-TEACHER-001` | Teacher, room read |
+| `DEMO-TEACHER-001` | Teacher, room read, classroom application submit |
 | `DEMO-ADMIN-001` | Administrator, room read; no admin UI yet |
 | `DEMO-DISPATCHER-001` | Dispatcher, room read for reporting repair tickets |
 | `DEMO-TECHNICIAN-001` | Technician, assigned-ticket access in M3 |
-| `DEMO-TA-001` | Student and teacher, room read |
+| `DEMO-TA-001` | Student and teacher, room read, classroom application submit |
+| `DEMO-ROOM-APPROVER-001` | Stage 1 approver for rooms 101 and 201 in a fresh seed |
+| `DEMO-CAMPUS-APPROVER-001` | Stage 2 approver for room 201's campus in a fresh seed |
 | `DEMO-DENIED-001` | Login works; room listing returns 403 |
 | `DEMO-DISABLED-001` | Generic invalid-login response |
 
-All initial synthetic passwords use the generated seed password. Three active rooms span university-wide ownership and two departments; a fourth room is inactive. Every permitted role sees active catalogue rooms, while M1 separately enforces booking eligibility.
+All initial synthetic passwords use the generated seed password. Three active rooms span university-wide ownership and two departments; a fourth room is inactive. Rooms need one approval by default. Room 201 is the explicitly configured two-stage classroom on campus `campus-demo-west`. The seed never changes existing rooms, so after upgrading an older database every room stays at one stage with no campus. Run `docker compose down --volumes` (disposable data only) to get the two-stage fixture. Every permitted role sees active catalogue rooms, while M1 separately enforces booking eligibility.
 
 ```powershell
 docker compose ps
@@ -78,7 +80,7 @@ uv run uvicorn app.main:application --host 127.0.0.1 --port 8000 --no-proxy-head
 
 ## Contracts and limits
 
-See [API contract](../contracts/d-api.md), [generated OpenAPI](../contracts/d-openapi.json), [requirements](../../Notes/requirements/d-login-room-listing.md) and [verification](../../Notes/evidence/eie-65-login-room-listing.md). After API changes run `uv run python -m scripts.export_contract`; its check detects stale exports. Consumers use HTTP and opaque IDs, not D implementation imports or database queries. Javid's consumer review and a teammate's independent setup trial remain human handoffs.
+The browser reaches M2 through D's same-origin relay at `/api/v1/classrooms/applications...`. Set `D_M2_BASE_URL` (default `http://127.0.0.1:8003`; Compose uses `http://m2:8003`). M2 calls the [room approval endpoints](../contracts/d-m2-approval-api.md) with `X-Service-Token`. D reads the secret from `D_M2_SERVICE_TOKEN`; Compose passes `M2_D_SERVICE_TOKEN` from `Project/.env`. Rerun `init_local.py` to add the key to an existing file. See [API contract](../contracts/d-api.md), [generated OpenAPI](../contracts/d-openapi.json), [requirements](../../Notes/requirements/d-login-room-listing.md) and [verification](../../Notes/evidence/eie-65-login-room-listing.md). After API changes run `uv run python -m scripts.export_contract`; its check detects stale exports. Consumers use HTTP and opaque IDs, not D implementation imports or database queries. Javid's consumer review and a teammate's independent setup trial remain human handoffs.
 
 Sessions have seven-day absolute expiry (`D_SESSION_SECONDS`). Current permissions and account status are checked on protected requests. The login throttle defaults to five attempts per client-IP/identifier and 30 per IP in a fixed 60-second window (`D_LOGIN_LIMIT`, `D_IP_LOGIN_LIMIT`, `D_LOGIN_WINDOW_SECONDS`). All attempts count. Temporary-password accounts cannot list rooms; their recovery UI is deferred.
 

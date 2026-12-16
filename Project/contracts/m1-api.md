@@ -26,13 +26,13 @@ Booking `status` values: `upcoming`, `checked_in`, `completed`, `cancelled`, `no
 | `POST /bookings/{id}/check-in` | Body `{code}`, the room's code of the day. Allowed from 10 minutes before the start until 15 minutes after it (exclusive). A repeat returns the original check-in unchanged |
 | `POST /bookings/{id}/checkout` | Ends a checked-in booking now, rounded up to the minute (never after its end), and frees the seat. A repeat returns the same result |
 | `GET /rooms/{room_id}/check-in-code` | Administrators only: `{room_id, date, code}` for today, to show in the room |
-| `POST /maintenance/sweep` | Administrators only: runs the sweep now; it also runs every `M1_SWEEP_SECONDS` |
+| `POST /maintenance/sweep` | Administrators only: runs the sweep now; it also runs once at start-up and then every `M1_SWEEP_SECONDS` |
 
 - **Room code:** six digits per room per local day (Asia/Shanghai), derived from `M1_CHECK_IN_SECRET`. It changes at 00:00, and the previous day's code is rejected. Without a secret, check-in returns `503 CHECK_IN_UNAVAILABLE` (fail closed). Who displays the code, and in what format, is still open under P-07.
 - **Sweep:**
   - An `upcoming` booking not checked in by T+15 becomes `no_show`, with `ended_at` = T+15. The seat is freed, one violation is recorded (`m1.violations`), and a `booking_no_show` notification is queued.
   - A `checked_in` booking becomes `completed` at its end.
-  - The sweep works from stored state, so a missed run is processed later with the original T+15. Retries add nothing.
+  - The sweep works from stored state, so a missed run is processed later with the original T+15. Retries add nothing. M1 runs the sweep as soon as it starts, so overdue no-shows from an outage are settled before other modules see them as conflicts.
   - Check-in and the sweep each use a conditional update, so exactly one of them wins.
 - **Errors:**
   - `422` `INVALID_CHECK_IN_CODE`.

@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     origin: str = "http://127.0.0.1:8000"
     m3_base_url: str = "http://127.0.0.1:8002"
     m1_base_url: str = "http://127.0.0.1:8001"
+    m2_base_url: str = "http://127.0.0.1:8003"
+    # EIE-69: secret M2 sends in X-Service-Token. Empty rejects every M2 service call.
+    m2_service_token: str = Field(default="", repr=False)
     environment: str = "local"
     secure_cookies: bool = False
     session_seconds: int = Field(default=604800, ge=60)
@@ -54,6 +57,8 @@ class Settings(BaseSettings):
                 port=self.db_port,
                 database=self.db_name,
             ).render_as_string(hide_password=False)
+        if self.m2_service_token and len(self.m2_service_token) < 32:
+            raise ValueError("D_M2_SERVICE_TOKEN must have at least 32 random characters")
         if self.environment != "local" and not self.secure_cookies:
             raise ValueError("Secure cookies are required outside local development")
         return self

@@ -41,6 +41,20 @@ Each defect was injected on its own, the attendance tests were run, and the file
 | Room code ignores the date | `test_room_code_changes_daily_and_differs_by_room` |
 | No-show marked one minute late (`<` instead of `<=`) | `test_no_show_at_fifteen_minutes_...` |
 
+## Update after merging main again (16 Dec)
+
+Main gained PRs 17 and 20–23 (M2 MVP, D approval policy, login race fix, M3 classroom client, M2 formatting). Herman resolved the two env-key conflicts in `e661160` (`.env.example` and `init_local.py` now list both `M1_CHECK_IN_SECRET` and `M2_D_SERVICE_TOKEN`), and `main` then merged cleanly.
+
+Answering Natália's consumer review on Linear:
+- The sweep now also runs at start-up, so after an M1 outage overdue no-shows are settled at once instead of one interval later. Test: `test_the_sweep_catches_up_as_soon_as_m1_starts` (failed before the change).
+- `test_attendance_never_changes_a_classroom_hold`: a no-show and a completion next to an `M2_APPROVAL` hold leave the hold exactly as it was, and the room stays blocked.
+
+| Check | Result |
+| --- | --- |
+| M1 `pytest` | **84 passed** |
+| D `pytest`, including Herman's new approval tests and the browser tests | **100 passed** |
+| `ruff check` / `ruff format --check` (M1, D, M2, `Project/tests`) | Passed |
+
 ## Limitations
 
 - The live test checks routing and permissions, not timing. A real check-in through the browser needs a booking that starts within 10 minutes during opening hours, and the timing rules are covered by the controllable-clock tests.

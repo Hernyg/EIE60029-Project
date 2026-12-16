@@ -3,10 +3,11 @@
 Times are local Asia/Shanghai on 3 November 2026 unless stated; the clock is controllable.
 """
 
+import time
 from datetime import datetime
 
 import httpx
-from conftest import at, error_code, user
+from conftest import at, error_code, service, user
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
@@ -218,3 +219,59 @@ def test_checked_in_users_avoid_no_show_and_complete_at_the_end(api, client, clo
 def test_sweep_endpoint_is_for_administrators_only(client):
     response = client.post("/api/v1/maintenance/sweep", headers=user("student"))
     assert response.status_code == 403 and error_code(response) == "PERMISSION_DENIED"
+
+
+def test_the_sweep_catches_up_as_soon_as_m1_starts(api, owner, settings, clock, d):
+    """After an outage, overdue no-shows are settled at start-up, not one interval later."""
+    booking = booked(api)
+    clock.set(at(3, 13))  # M1 was down at 09:15
+    hourly = settings.model_copy(update={"sweep_seconds": 3600})
+    http = httpx.Client(transport=httpx.MockTransport(d.handle))
+    with TestClient(create_app(settings=hourly, clock=clock, http=http)):
+        deadline = time.monotonic() + 10
+        while status_of(owner, booking["id"]) != "no_show" and time.monotonic() < deadline:
+            time.sleep(0.05)
+    assert status_of(owner, booking["id"]) == "no_show"
+
+
+def test_attendance_never_changes_a_classroom_hold(api, client, clock):
+    """M2's question on EIE-72: no-shows and completions leave an M2_APPROVAL hold as it was."""
+    no_show = booked(api)
+    stays = booked(api, seat=OTHER_SEAT, who="student2")
+    body = {
+        "room_id": ROOM,
+        "starts_at": at(3, 11).isoformat(),
+        "ends_at": at(3, 13).isoformat(),
+        "on_booking_conflict": "reject",
+    }
+    api.restrict("M2_APPROVAL", "app-0060", body, 201)
+    path = "/api/v1/restrictions/M2_APPROVAL/app-0060"
+
+    def hold():
+        response = client.get(path, headers=service("M2_APPROVAL"))
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    before = hold()
+    clock.set(at(3, 9, 5))
+    check_in(client, stays["id"], code(client), who="student2", expect=200)
+    clock.set(at(3, 9, 15))
+    assert sweep(client)["no_shows"] == 1
+    clock.set(at(3, 11))
+    assert sweep(client)["completed"] == 1
+    assert hold() == before and before["status"] == "active"
+    seats = api.availability("admin", ROOM, at(3, 11, 30), at(3, 12))
+    reason = {"source": "M2_APPROVAL", "record_id": "app-0060"}
+    assert all(reason in seat["reasons"] for seat in seats.values())
+    assert status_of_api(client, no_show["id"]) == "no_show"
+
+
+def status_of(owner, booking_id):
+    with owner.connect() as conn:
+        return conn.execute(
+            text("SELECT status FROM m1.bookings WHERE id = :id"), {"id": booking_id}
+        ).scalar_one()
+
+
+def status_of_api(client, booking_id):
+    return client.get(f"/api/v1/bookings/{booking_id}", headers=user("student")).json()["status"]

@@ -1,5 +1,6 @@
 """Idempotent synthetic catalogue; only new records get initial values."""
 
+import json
 import os
 
 from argon2 import PasswordHasher
@@ -28,25 +29,27 @@ def seed(engine, password):
             text("""INSERT INTO d.permissions VALUES ('catalogue.room.read')
                                    ON CONFLICT DO NOTHING""")
         )
-        for role, can_read_rooms in [
-            ("student", True),
-            ("teacher", True),
-            ("administrator", True),
-            ("dispatcher", True),
-            ("technician", False),
-            ("no-catalogue", False),
-        ]:
+        for role, permissions in {
+            "student": ["catalogue.room.read"],
+            "teacher": ["catalogue.room.read", "classroom.application.submit"],
+            "administrator": ["catalogue.room.read"],
+            "dispatcher": ["catalogue.room.read"],
+            "technician": [],
+            "no-catalogue": [],
+            "classroom-approver": ["catalogue.room.read", "classroom.approval.decide"],
+        }.items():
             created = connection.execute(
                 text("""INSERT INTO d.roles VALUES (:role)
                 ON CONFLICT DO NOTHING RETURNING id"""),
                 {"role": role},
             ).scalar_one_or_none()
-            if created and can_read_rooms:
-                connection.execute(
-                    text("""INSERT INTO d.role_permissions
-                    VALUES (:role, 'catalogue.room.read')"""),
-                    {"role": role},
-                )
+            if created:
+                for permission in permissions:
+                    connection.execute(
+                        text("INSERT INTO d.role_permissions VALUES (:role, :permission)"),
+                        {"role": role, "permission": permission},
+                    )
+        created_users = set()
         for key, roles in [
             ("student", ["student"]),
             ("teacher", ["teacher"]),
@@ -56,6 +59,8 @@ def seed(engine, password):
             ("denied", ["no-catalogue"]),
             ("disabled", ["student"]),
             ("ta", ["student", "teacher"]),
+            ("room-approver", ["classroom-approver"]),
+            ("campus-approver", ["classroom-approver"]),
         ]:
             created = connection.execute(
                 text("""INSERT INTO d.users
@@ -70,30 +75,36 @@ def seed(engine, password):
                 },
             ).scalar_one_or_none()
             if created:
+                created_users.add(created)
                 for role in roles:
                     connection.execute(
                         text("INSERT INTO d.user_roles VALUES (:id, :role)"),
                         {"id": created, "role": role},
                     )
-        import json
+        connection.execute(
+            text("""INSERT INTO d.campuses VALUES
+                ('campus-demo-west', 'Demo Campus West'), ('campus-demo-east', 'Demo Campus East')
+                ON CONFLICT DO NOTHING""")
+        )
 
         hours = {
             day: [{"opens": "08:00", "closes": "22:00"}]
             for day in ["monday", "tuesday", "wednesday", "thursday", "friday"]
         }
         hours.update({"saturday": [], "sunday": []})
-        for number, department, active in [
-            ("101", None, True),
-            ("201", "department-a", True),
-            ("301", "department-b", True),
-            ("401", None, False),
+        # One approval stage by default; room 201 is the explicitly two-stage fixture.
+        for number, department, active, campus, stage_count in [
+            ("101", None, True, "campus-demo-west", 1),
+            ("201", "department-a", True, "campus-demo-west", 2),
+            ("301", "department-b", True, "campus-demo-east", 1),
+            ("401", None, False, "campus-demo-east", 1),
         ]:
             connection.execute(
                 text("""INSERT INTO d.rooms
               (id, building, number, name, ownership, department_id,
-               opening_hours, booking_modes, active)
+               opening_hours, booking_modes, active, campus_id, approval_stage_count)
               VALUES (:id, 'Demo Building A', :number, :name, :ownership, :department,
-                      CAST(:hours AS jsonb), '["seat", "whole_room"]', :active)
+                      CAST(:hours AS jsonb), '["seat", "whole_room"]', :active, :campus, :stages)
               ON CONFLICT DO NOTHING"""),
                 {
                     "id": "room-demo-" + number,
@@ -103,7 +114,20 @@ def seed(engine, password):
                     "department": department,
                     "hours": json.dumps(hours),
                     "active": active,
+                    "campus": campus,
+                    "stages": stage_count,
                 },
+            )
+        if "user-room-approver" in created_users:
+            connection.execute(
+                text("""INSERT INTO d.room_approvers VALUES
+                    ('room-demo-101', 'user-room-approver'),
+                    ('room-demo-201', 'user-room-approver')""")
+            )
+        if "user-campus-approver" in created_users:
+            connection.execute(
+                text("""INSERT INTO d.campus_approvers
+                    VALUES ('campus-demo-west', 'user-campus-approver')""")
             )
 
 
