@@ -1,5 +1,10 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
+const administrationLink = document.createElement("a");
+administrationLink.href = "/admin";
+administrationLink.textContent = "Administration";
+administrationLink.hidden = true;
+$("identity").before(administrationLink);
 let csrfToken = "";
 let offset = 0;
 const limit = 20;
@@ -90,6 +95,8 @@ async function loadRooms() {
 async function showAccount() {
   const me = await api("/api/v1/auth/me");
   $("identity").textContent = me.identifier;
+  administrationLink.hidden = me.password_change_required ||
+    !me.permissions?.some((permission) => ["catalogue.manage", "rbac.roles.manage"].includes(permission));
   $("login-panel").hidden = true;
   $("account").hidden = false;
   $("repairs-link").hidden = me.password_change_required;

@@ -9,12 +9,16 @@ from seeds.demo import seed
 
 def test_seed_rerun_preserves_records_passwords_and_permission_changes(owner):
     with owner.begin() as connection:
+        original_user_ids = set(connection.execute(text("SELECT id FROM d.users")).scalars())
         original_hash = connection.execute(
             text("""SELECT password_hash FROM d.users
             WHERE id='user-student'""")
         ).scalar_one()
         connection.execute(text("UPDATE d.users SET active=false WHERE id='user-student'"))
         connection.execute(text("UPDATE d.rooms SET name='Edited room' WHERE id='room-demo-101'"))
+        connection.execute(
+            text("UPDATE d.seats SET outlet_type='power_track' WHERE id='seat-demo-101-01'")
+        )
         connection.execute(text("DELETE FROM d.role_permissions WHERE role_id='student'"))
         connection.execute(text("DELETE FROM d.room_approvers WHERE room_id='room-demo-101'"))
         connection.execute(
@@ -26,7 +30,9 @@ def test_seed_rerun_preserves_records_passwords_and_permission_changes(owner):
         row = student.mappings().one()
         assert row["password_hash"] == original_hash
         assert not row["active"]
-        assert connection.execute(text("SELECT count(*) FROM d.users")).scalar_one() == 10
+        assert (
+            set(connection.execute(text("SELECT id FROM d.users")).scalars()) == original_user_ids
+        )
         assert (
             connection.execute(
                 text("SELECT count(*) FROM d.room_approvers WHERE room_id='room-demo-101'")
@@ -34,6 +40,13 @@ def test_seed_rerun_preserves_records_passwords_and_permission_changes(owner):
             == 0
         )
         assert connection.execute(text("SELECT count(*) FROM d.rooms")).scalar_one() == 4
+        assert connection.execute(text("SELECT count(*) FROM d.seats")).scalar_one() == 16
+        assert (
+            connection.execute(
+                text("SELECT outlet_type FROM d.seats WHERE id='seat-demo-101-01'")
+            ).scalar_one()
+            == "power_track"
+        )
         assert connection.execute(
             text("""SELECT approval_stage_count, approval_policy_revision
                 FROM d.rooms WHERE id='room-demo-201'""")

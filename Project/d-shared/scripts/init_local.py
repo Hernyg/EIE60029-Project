@@ -15,7 +15,9 @@ D_KEYS = (
 # The *_M1_SERVICE_TOKEN values are shared secrets M2/M3 present to M1 (EIE-66 MVP stand-in;
 # the service credential mechanism is still open in SH-03). M2_D_SERVICE_TOKEN is the secret M2
 # sends to D in X-Service-Token for the EIE-69 approval routes.
-M3_KEYS = (
+MODULE_KEYS = (
+    "M1_D_SERVICE_TOKEN",
+    "M3_D_SERVICE_TOKEN",
     "M3_OWNER_PASSWORD",
     "M3_APP_PASSWORD",
     "M1_OWNER_PASSWORD",
@@ -33,13 +35,13 @@ def credentials(keys):
 def initialize(destination):
     try:
         with destination.open("x", encoding="utf-8", newline="\n") as file:
-            file.write(credentials(D_KEYS + M3_KEYS))
+            file.write(credentials(D_KEYS + MODULE_KEYS))
         return "Created ignored Project/.env; keep its values private."
     except FileExistsError:
         with destination.open("r+", encoding="utf-8", newline="") as file:
             current = file.read()
             existing = set(re.findall(r"(?m)^[ \t]*(?:export[ \t]+)?(\w+)[ \t]*=", current))
-            missing = [key for key in M3_KEYS if key not in existing]
+            missing = [key for key in MODULE_KEYS if key not in existing]
             if missing:
                 if current and not current.endswith(("\n", "\r")):
                     file.write("\n")
