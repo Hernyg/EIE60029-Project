@@ -7,13 +7,13 @@ Times stored are UTC; the room code's day boundary is local (settings.time_zone)
 
 import hashlib
 import hmac
-import json
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
 from app.errors import Error
+from app.store import LOCK_ROOM, lock, settle_no_shows
 
 CODE_DIGITS = 6
 
@@ -52,8 +52,15 @@ class Attendance:
         return {"room_id": room_id, "date": day, "code": code}
 
     # ---- check-in -------------------------------------------------------------------------
+    def code_matches(self, booking, code, now, opens):
+        """The current day's code, or the one posted when the window opened: a window that
+        crosses 00:00 local time accepts the code students read just before midnight."""
+        valid = {self.room_code(booking["room_id"], moment)[0] for moment in (now, opens)}
+        return any(hmac.compare_digest(str(code), expected) for expected in sorted(valid))
+
     def check_in(self, user, booking_id, code):
         now = self.clock()
+        refused = None
         with self.engine.begin() as conn:
             booking = self.bookings.own(conn, user, booking_id, lock_row=True)
             if booking["status"] == "checked_in":
@@ -73,15 +80,33 @@ class Attendance:
                 )
             if now >= closes:
                 raise Error(409, "CHECK_IN_CLOSED", "Check-in has closed for this booking.")
-            expected, _ = self.room_code(booking["room_id"], now)
-            if not hmac.compare_digest(str(code), expected):
-                raise Error(422, "INVALID_CHECK_IN_CODE", "That room code is not valid today.")
-            conn.execute(
-                text("""UPDATE m1.bookings SET status = 'checked_in', checked_in_at = :now
-                  WHERE id = :id AND status = 'upcoming'"""),
-                {"now": now, "id": booking_id},
+            limit = self.settings.check_in_max_failures
+            if booking["check_in_failures"] >= limit:
+                raise Error(
+                    429,
+                    "CHECK_IN_LOCKED",
+                    "Too many wrong room codes. Ask staff in the room for help.",
+                )
+            if self.code_matches(booking, code, now, opens):
+                conn.execute(
+                    text("""UPDATE m1.bookings SET status = 'checked_in', checked_in_at = :now
+                      WHERE id = :id AND status = 'upcoming'"""),
+                    {"now": now, "id": booking_id},
+                )
+                return self.bookings.fetch(conn, booking_id)
+            # The failure is committed, then reported: guessing by script runs out quickly.
+            failures = conn.execute(
+                text("""UPDATE m1.bookings SET check_in_failures = check_in_failures + 1
+                  WHERE id = :id RETURNING check_in_failures"""),
+                {"id": booking_id},
+            ).scalar_one()
+            refused = Error(
+                422,
+                "INVALID_CHECK_IN_CODE",
+                "That room code is not valid today.",
+                {"attempts_left": max(limit - failures, 0)},
             )
-            return self.bookings.fetch(conn, booking_id)
+        raise refused
 
     # ---- checkout (M1-R06) ----------------------------------------------------------------
     def checkout(self, user, booking_id):
@@ -113,41 +138,28 @@ class Attendance:
         """
         now = self.clock()
         grace = timedelta(minutes=self.settings.no_show_after_minutes)
-        with self.engine.begin() as conn:
-            no_shows = (
+        with self.engine.connect() as conn:
+            rooms = (
                 conn.execute(
-                    text("""UPDATE m1.bookings
-                      SET status = 'no_show', ended_at = starts_at + :grace
+                    text("""SELECT DISTINCT room_id FROM m1.bookings
                       WHERE status = 'upcoming' AND starts_at + :grace <= :now
-                      RETURNING id, user_id, starts_at"""),
+                      ORDER BY room_id"""),
                     {"grace": grace, "now": now},
                 )
-                .mappings()
+                .scalars()
                 .all()
             )
-            for booking in no_shows:
-                at = booking["starts_at"] + grace
-                conn.execute(
-                    text("""INSERT INTO m1.violations (user_id, booking_id, kind, recorded_at)
-                      VALUES (:user, :booking, 'no_show', :at)
-                      ON CONFLICT (booking_id) DO NOTHING"""),
-                    {"user": booking["user_id"], "booking": booking["id"], "at": at},
-                )
-                conn.execute(
-                    text("""INSERT INTO m1.notification_outbox
-                      (created_at, booking_id, recipient_user_id, kind, payload)
-                      VALUES (:now, :booking, :user, 'booking_no_show', CAST(:payload AS jsonb))
-                      ON CONFLICT (booking_id, kind) DO NOTHING"""),
-                    {
-                        "now": now,
-                        "booking": booking["id"],
-                        "user": booking["user_id"],
-                        "payload": json.dumps({"no_show_at": at.isoformat()}),
-                    },
-                )
+        no_shows = 0
+        for room_id in rooms:
+            # One short transaction per room, under the same room lock that booking and
+            # restrictions take, so none of them can act on a stale view of a missed booking.
+            with self.engine.begin() as conn:
+                lock(conn, LOCK_ROOM, room_id)
+                no_shows += settle_no_shows(conn, room_id, now, grace)
+        with self.engine.begin() as conn:
             completed = conn.execute(
                 text("""UPDATE m1.bookings SET status = 'completed', ended_at = ends_at
                   WHERE status = 'checked_in' AND ends_at <= :now"""),
                 {"now": now},
             ).rowcount
-        return {"no_shows": len(no_shows), "completed": completed}
+        return {"no_shows": no_shows, "completed": completed}

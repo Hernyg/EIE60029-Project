@@ -24,22 +24,25 @@ Booking `status` values: `upcoming`, `checked_in`, `completed`, `cancelled`, `no
 | Endpoint | Purpose |
 | --- | --- |
 | `POST /bookings/{id}/check-in` | Body `{code}`, the room's code of the day. Allowed from 10 minutes before the start until 15 minutes after it (exclusive). A repeat returns the original check-in unchanged |
-| `POST /bookings/{id}/checkout` | Ends a checked-in booking now, rounded up to the minute (never after its end), and frees the seat. A repeat returns the same result |
+| `POST /bookings/{id}/checkout` | Ends a checked-in booking now, rounded up to the minute (never after its end), and frees the seat. A repeat returns the same result. M1 needs no body; through D's relay, send `{}`, because the relay requires a JSON object on every POST |
 | `GET /rooms/{room_id}/check-in-code` | Administrators only: `{room_id, date, code}` for today, to show in the room |
 | `POST /maintenance/sweep` | Administrators only: runs the sweep now; it also runs once at start-up and then every `M1_SWEEP_SECONDS` |
 
-- **Room code:** six digits per room per local day (Asia/Shanghai), derived from `M1_CHECK_IN_SECRET`. It changes at 00:00, and the previous day's code is rejected. Without a secret, check-in returns `503 CHECK_IN_UNAVAILABLE` (fail closed). Who displays the code, and in what format, is still open under P-07.
+- **Room code:** six digits per room per local day (Asia/Shanghai), derived from `M1_CHECK_IN_SECRET`. It changes at 00:00. A check-in window that crosses midnight accepts the code from when the window opened as well as the new day's code; otherwise the previous day's code is rejected. Without a secret, check-in returns `503 CHECK_IN_UNAVAILABLE` (fail closed), and D passes that error through to the page. P-07 is accepted for the MVP (Herman, PR 19 review): administrators read the code on `/bookings` and post it in the room. A room-display page is later work.
+- **Wrong codes:** each wrong code counts against the booking. After `M1_CHECK_IN_MAX_FAILURES` (5) wrong codes, check-in for that booking is refused with `429 CHECK_IN_LOCKED`, even with the right code. The `422` response gives `attempts_left`.
 - **Sweep:**
   - An `upcoming` booking not checked in by T+15 becomes `no_show`, with `ended_at` = T+15. The seat is freed, one violation is recorded (`m1.violations`), and a `booking_no_show` notification is queued.
   - A `checked_in` booking becomes `completed` at its end.
   - The sweep works from stored state, so a missed run is processed later with the original T+15. Retries add nothing. M1 runs the sweep as soon as it starts, so overdue no-shows from an outage are settled before other modules see them as conflicts.
   - Check-in and the sweep each use a conditional update, so exactly one of them wins.
+  - **A missed booking stops counting at T+15 itself, not at the next sweep.** Search, the active-booking limit and conflict previews ignore it from T+15. Placing a booking or a restriction in the room first records the room's overdue no-shows, under the room lock, so a `cancel` restriction never erases a no-show.
+  - Restrictions lock the clashing bookings before changing them. A check-in, checkout or no-show at the same moment either finishes first, and the restriction sees it, or waits until the restriction commits.
 - **Errors:**
-  - `422` `INVALID_CHECK_IN_CODE`.
+  - `422` `INVALID_CHECK_IN_CODE` (details: `attempts_left`); `429` `CHECK_IN_LOCKED`.
   - `409` `CHECK_IN_NOT_OPEN` (details: `opens_at`), `CHECK_IN_CLOSED`, `NOT_CHECKED_IN` (checkout before check-in), `INVALID_STATE`.
   - `403 PERMISSION_DENIED`; `404` `BOOKING_NOT_FOUND`, `ROOM_NOT_FOUND`; `503 CHECK_IN_UNAVAILABLE`.
 - **Timings:** `M1_CHECK_IN_OPENS_MINUTES` (10) and `M1_NO_SHOW_AFTER_MINUTES` (15) follow proposal P-06 and are pending team agreement.
-- **Not yet:** reminders (T−15, T+10), which need D's notification delivery; bans counting the recorded violations (M1-R11); the 480-minute allowance (M1-R12).
+- **Not yet:** reminders (T−15, T+10), which need D's notification delivery; bans counting the recorded violations (M1-R11, EIE-73); the 480-minute allowance (M1-R12).
 
 ## M2 and M3 endpoints
 

@@ -41,6 +41,9 @@ def fake_m1():
                 "body": body.decode(),
             }
         )
+        if path == "rooms/room-unconfigured/check-in-code":
+            error = {"code": "CHECK_IN_UNAVAILABLE", "message": "Check-in is not configured."}
+            return JSONResponse({"error": error}, status_code=503)
         if path == "bookings/bk-taken/cancel":
             error = {"code": "INVALID_STATE", "message": "A cancelled booking cannot be cancelled."}
             return JSONResponse({"error": error}, status_code=409)
@@ -219,3 +222,42 @@ def test_unreachable_m1_reports_unavailable(owner, database_urls, clock):
         response = client.get("/api/v1/reservations/bookings")
         assert response.status_code == 503
         assert response.json()["error"]["code"] == "RESERVATIONS_UNAVAILABLE"
+
+
+def test_relay_passes_m1_check_in_unavailable_through(owner, database_urls, clock, fake_m1):
+    """PR 19 review, item 4: M1's own 503 reaches the page instead of the generic outage."""
+    with browser(owner, database_urls, clock, fake_m1[0]) as client:
+        login(client)
+        response = client.get("/api/v1/reservations/rooms/room-unconfigured/check-in-code")
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "CHECK_IN_UNAVAILABLE"
+
+
+def test_attendance_posts_are_refused_without_csrf_session_or_with_a_bearer(
+    owner, database_urls, clock, fake_m1
+):
+    """PR 19 review nit: checkout (and check-in) keep D's protections in every case."""
+    base_url, seen = fake_m1
+    paths = [
+        "/api/v1/reservations/bookings/bk-7/checkout",
+        "/api/v1/reservations/bookings/bk-7/check-in",
+    ]
+    with browser(owner, database_urls, clock, base_url) as client:
+        seen.clear()
+        for path in paths:
+            assert client.post(path, json={}).status_code == 401  # no session
+        bearer = client.post(
+            "/api/v1/auth/login",
+            json={"identifier": "DEMO-STUDENT-001", "password": PASSWORD, "transport": "bearer"},
+        ).json()["access_token"]
+        for path in paths:
+            response = client.post(path, headers={"Authorization": f"Bearer {bearer}"}, json={})
+            assert response.status_code == 401
+        assert seen == []
+        headers = login(client)
+        seen.clear()  # the page's own calls after signing in
+        for path in paths:
+            assert client.post(path, json={}).status_code == 403  # no CSRF token
+            hostile = {**headers, "Origin": "http://untrusted.example"}
+            assert client.post(path, headers=hostile, json={}).status_code == 403
+    assert seen == []

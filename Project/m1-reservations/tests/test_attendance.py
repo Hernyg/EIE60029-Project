@@ -6,6 +6,7 @@ Times are local Asia/Shanghai on 3 November 2026 unless stated; the clock is con
 import time
 from datetime import datetime
 
+import fakes
 import httpx
 from conftest import at, error_code, service, user
 from fastapi.testclient import TestClient
@@ -275,3 +276,84 @@ def status_of(owner, booking_id):
 
 def status_of_api(client, booking_id):
     return client.get(f"/api/v1/bookings/{booking_id}", headers=user("student")).json()["status"]
+
+
+# ---- PR 19 review (Herman, 9 Dec) ----------------------------------------------------------
+
+
+def test_five_wrong_codes_lock_check_in_for_that_booking(api, client, clock, owner):
+    """Item 1: 25 minutes of scripted guessing must not get a student checked in."""
+    booking = booked(api)
+    other = booked(api, seat=OTHER_SEAT, who="student2")
+    clock.set(at(3, 9, 5))
+    right = code(client)
+    wrong = f"{(int(right) + 1) % 10**6:06d}"
+    for _ in range(5):
+        assert error_code(check_in(client, booking["id"], wrong, expect=422)) == (
+            "INVALID_CHECK_IN_CODE"
+        )
+    locked = check_in(client, booking["id"], right, expect=429)
+    assert error_code(locked) == "CHECK_IN_LOCKED"
+    assert status_of(owner, booking["id"]) == "upcoming"
+    # Other bookings are unaffected.
+    check_in(client, other["id"], right, who="student2", expect=200)
+
+
+def test_wrong_codes_below_the_limit_do_not_block_the_right_one(api, client, clock):
+    booking = booked(api)
+    clock.set(at(3, 9, 5))
+    right = code(client)
+    for _ in range(4):
+        check_in(client, booking["id"], "000000" if right != "000000" else "111111", expect=422)
+    assert check_in(client, booking["id"], right, expect=200).json()["status"] == "checked_in"
+
+
+def test_the_code_posted_before_midnight_still_works_just_after(api, client, clock, monkeypatch):
+    """Nit: a check-in window that crosses 00:00 Shanghai time accepts the code posted when the
+    window opened as well as the new day's code."""
+    late = {"tuesday": [{"opens": "08:00", "closes": "23:59"}]}
+    late["wednesday"] = [{"opens": "00:00", "closes": "02:00"}]
+    monkeypatch.setitem(fakes.ROOMS[0], "opening_hours", fakes.HOURS | late)
+    booking = booked(api, starts=at(4, 0), ends=at(4, 1))
+    clock.set(at(3, 23, 55))
+    posted = code(client)  # read off the room display before midnight
+    clock.set(at(4, 0, 1))
+    assert code(client) != posted
+    check_in(client, booking["id"], posted, expect=200)
+
+
+def test_an_overdue_booking_stops_counting_at_t15_before_any_sweep(api, client, clock, owner):
+    """Item 3: from T+15 a missed booking frees its seat and is recorded as a no-show, even if
+    the sweep has not run; a classroom approval then cannot erase that no-show."""
+    missed = booked(api)
+    later = booked(api, starts=at(3, 13), ends=at(3, 14), seat=OTHER_SEAT)  # at the limit (2)
+    clock.set(at(3, 9, 15))
+    assert api.availability("student2", ROOM, at(3, 9, 30), at(3, 10, 30))[SEAT]["reservable"]
+    assert api.preview(ROOM, at(3, 9, 30), at(3, 11), source="M2_APPROVAL")["bookings"] == []
+    # The student's limit no longer counts the missed booking.
+    api.book("student", OTHER_SEAT, at(3, 15), at(3, 16), 201)
+    # Another student takes the freed seat; M1 records the no-show first.
+    api.book("student2", SEAT, at(3, 9, 30), at(3, 10, 30), 201)
+    assert status_of(owner, missed["id"]) == "no_show"
+    assert [v["booking_id"] for v in violations(owner)] == [missed["id"]]
+    assert outbox(owner, "booking_no_show") == [missed["id"]]
+    assert status_of(owner, later["id"]) == "upcoming"
+    assert sweep(client)["no_shows"] == 0  # already settled; nothing is recorded twice
+
+
+def test_a_cancelling_approval_records_the_no_show_instead_of_erasing_it(api, owner, clock):
+    missed = booked(api)
+    clock.set(at(3, 9, 16))
+    token = api.preview(ROOM, at(3, 9, 30), at(3, 11), source="M2_APPROVAL")["conflict_token"]
+    body = {
+        "room_id": ROOM,
+        "starts_at": at(3, 9, 30).isoformat(),
+        "ends_at": at(3, 11).isoformat(),
+        "on_booking_conflict": "cancel",
+        "conflict_token": token,
+    }
+    result = api.restrict("M2_APPROVAL", "app-0061", body, 201).json()
+    assert result["cancelled_bookings"] == []
+    assert status_of(owner, missed["id"]) == "no_show"
+    assert outbox(owner, "booking_cancelled_by_restriction") == []
+    assert [v["booking_id"] for v in violations(owner)] == [missed["id"]]
