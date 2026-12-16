@@ -20,9 +20,9 @@ MAX_SEARCH_SPAN = timedelta(hours=24)
 
 
 class Bookings:
-    def __init__(self, engine, settings, clock, directory):
+    def __init__(self, engine, settings, clock, directory, bans):
         self.engine, self.settings, self.clock = engine, settings, clock
-        self.directory = directory
+        self.directory, self.bans = directory, bans
 
     # ---- identity ------------------------------------------------------------------------
     def authenticate(self, authorization):
@@ -158,6 +158,9 @@ class Bookings:
                 original = self.replay(conn, user, idempotency_key, digest)
             if original is not None:
                 return 200, original
+        # M1-R12 check order: a ban is reported before any other rule (EIE-73, M1-R11).
+        with self.engine.connect() as conn:
+            self.bans.refuse_if_banned(conn, user, self.clock())
         starts_at, ends_at = payload.starts_at, payload.ends_at
         with self.engine.connect() as conn:
             seat = (

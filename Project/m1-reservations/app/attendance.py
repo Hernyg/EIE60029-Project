@@ -24,9 +24,9 @@ def round_up_to_minute(moment):
 
 
 class Attendance:
-    def __init__(self, engine, settings, clock, bookings):
+    def __init__(self, engine, settings, clock, bookings, bans):
         self.engine, self.settings, self.clock = engine, settings, clock
-        self.bookings = bookings
+        self.bookings, self.bans = bookings, bans
 
     # ---- room code (M1-R05, P-07) ---------------------------------------------------------
     def room_code(self, room_id, moment):
@@ -150,4 +150,6 @@ class Attendance:
                   WHERE status = 'checked_in' AND ends_at <= :now"""),
                 {"now": now},
             ).rowcount
-        return {"no_shows": len(no_shows), "completed": completed}
+        # Separate transactions per mark (EIE-73): see app/bans.py for why.
+        bans = self.bans.check_pending_marks()
+        return {"no_shows": len(no_shows), "completed": completed, "bans": bans}

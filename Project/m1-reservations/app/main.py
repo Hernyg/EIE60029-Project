@@ -13,6 +13,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.attendance import Attendance
+from app.bans import Bans
 from app.bookings import Bookings
 from app.clients import DirectoryClient
 from app.errors import Error
@@ -28,6 +29,7 @@ from app.schemas import (
     RestrictionRequest,
     RoomCode,
     Seat,
+    Standing,
 )
 from app.settings import Settings
 
@@ -45,9 +47,10 @@ def create_app(settings=None, clock=None, http=None):
         settings.database_url, pool_pre_ping=True, connect_args={"connect_timeout": 3}
     )
     directory = DirectoryClient(settings.d_base_url, http)
-    bookings = Bookings(engine, settings, clock, directory)
+    bans = Bans(engine, settings, clock)
+    bookings = Bookings(engine, settings, clock, directory, bans)
     restrictions = Restrictions(engine, settings, clock)
-    attendance = Attendance(engine, settings, clock, bookings)
+    attendance = Attendance(engine, settings, clock, bookings, bans)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -197,6 +200,10 @@ def create_app(settings=None, clock=None, http=None):
     )
     def room_code(room_id: str, who: User):
         return attendance.code_for_display(who, room_id)
+
+    @app.get("/api/v1/me/standing", response_model=Standing, responses=ERROR_RESPONSES)
+    def standing(who: User):
+        return bans.standing(who)
 
     @app.post("/api/v1/maintenance/sweep", responses=ERROR_RESPONSES)
     def run_sweep(who: User):

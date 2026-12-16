@@ -182,10 +182,12 @@ def test_relay_forwards_attendance_calls(owner, database_urls, clock, fake_m1):
             == 200
         )
         assert client.get(f"{base}/rooms/room-demo-101/check-in-code").status_code == 200
+        assert client.get(f"{base}/me/standing").status_code == 200  # EIE-73
     assert [(c["method"], c["path"]) for c in seen] == [
         ("POST", "/bookings/bk-7/check-in"),
         ("POST", "/bookings/bk-7/checkout"),
         ("GET", "/rooms/room-demo-101/check-in-code"),
+        ("GET", "/me/standing"),
     ]
     assert seen[0]["body"] == '{"code":"123456"}'
 

@@ -1,0 +1,49 @@
+# EIE-73 — M1 escalating booking bans: verification
+
+**Status:** 7 December 2026. Candidate on `feature/EIE-73-m1-bans`, built on `feature/EIE-72-m1-attendance` (EIE-72 isn't merged yet). Not yet reviewed. Requirement: M1-R11 (requested policy), plus P-13 for what students can see.
+
+## What was built
+
+- Migration `m1_0003` adds `m1.bans`, at most one ban per triggering mark, and `violations.ban_checked`.
+- The sweep checks each new mark in its own transaction, under the student's lock. It counts marks in the rolling 30 days up to the mark: 3, 6 and 9 marks give bans of 7, 14 and 30 days, and every further 3 gives another 30 days. Each ban queues a `booking_ban` notification.
+  - **Why the separate transaction:** checking in the no-show transaction could deadlock with the same student re-booking that seat.
+  - **Why it's crash-safe:** the check works from `ban_checked`, so a crash between the two steps only delays the ban to the next sweep.
+- `POST /bookings` refuses a banned student with `403 BOOKING_BANNED`, before any other rule. A retry of a booking made before the ban still returns that booking, and existing bookings are kept.
+- `GET /me/standing` returns the student's marks in the window and any active ban. D relays it.
+- The `/bookings` page shows a warning when a student has marks, and a red banner with the end date while a ban is active, which also disables the search button.
+
+## Test-first evidence
+
+The 9 tests in `tests/test_bans.py` were written before the implementation, and all 9 failed. Their no-shows are produced the real way: book, don't check in, run the sweep.
+
+While writing the tests, a planned "a ban during another ban starts when the first ends" rule turned out to be unreachable. A banned student can't book, and the 2-active-booking limit caps what they can hold from before the ban. The rule was dropped rather than shipped untested.
+
+## Results
+
+| Check | Result |
+| --- | --- |
+| M1 `pytest` | **91 passed** (82 plus 9 new); also 91 with `PGTZ=UTC` |
+| `ruff check` / `ruff format --check` (M1, D, `Project/tests`) | Passed |
+| D `pytest`, including Edge browser tests and the standing relay route | **56 passed** |
+| Docker Compose: `migrate-m1` upgraded the existing `campus_m1` to `m1_0003`; all services healthy | Passed |
+| Live D/M1/M3 tests on Compose | **11 passed** |
+| Banner render check in Edge (`eie-dev-tools/ui_bans.py`): the browser's `/me/standing` call answered with sample "2 marks" and "banned" payloads | Warning and banned states shown correctly; search disabled while banned; no page errors |
+
+The banner check substitutes the standing response inside the browser, because a real ban needs three real no-shows hours apart. The server-side rules are proven by the M1 tests above.
+
+## Deliberate-defect checks (`eie-dev-tools/mutate_bans.ps1`)
+
+| Injected defect | Failing tests |
+| --- | --- |
+| Count marks without the 30-day window | `test_marks_older_than_thirty_days_do_not_count` |
+| Don't enforce the ban on booking | 3 tests (third-mark ban, check order, ban expiry) |
+| Ban still active at its exact end (`>=`) | Ban-expiry test; escalation test |
+
+Each file was restored byte for byte, and the suite passes afterwards.
+
+## Limitations
+
+- The behaviour past 9 marks (a further 30 days for every 3 marks) is an assumption, because M1-R11 stops at 9.
+- There is no appeal or admin lifting of bans. P-13 retention and anonymisation, and the end-of-semester reset, are not implemented.
+- Notifications are queued in M1's outbox; delivering them needs D.
+- Done by an AI coding agent and checked as above. Javid reviews it before committing.

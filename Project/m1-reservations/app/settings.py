@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     check_in_secret: str = Field(default="", repr=False)
     check_in_opens_minutes: int = Field(default=10, ge=0)
     no_show_after_minutes: int = Field(default=15, ge=1)
+    # Escalating bans (M1-R11, requested policy): marks counted in a rolling window; reaching a
+    # threshold bans new bookings for that many days. Past the highest threshold, every further
+    # step (the lowest threshold, 3) repeats the longest ban (assumption, pending review).
+    ban_window_days: int = Field(default=30, ge=1)
+    ban_days_by_marks: dict[int, int] = {3: 7, 6: 14, 9: 30}
     # 0 disables the background sweep (tests call it directly with a controllable clock).
     sweep_seconds: int = Field(default=0, ge=0)
 

@@ -52,7 +52,7 @@ The suite creates a disposable database and the `m1_owner`/`m1_app` roles if mis
 | M1-R05 check-in with daily room code | Done (EIE-72). The code's format and display owner are a proposal pending Herman (P-07) |
 | M1-R06 checkout | Checkout and automatic completion done (EIE-72). Returning unused time depends on the M1-R12 allowance |
 | M1-R07 no-show cancellation | Done (EIE-72): seat freed, one violation recorded, notification queued. T−15/T+10 reminders need D notification delivery |
-| M1-R11 bans | Not implemented; the violations it counts are now recorded |
+| M1-R11 bans | Done (EIE-73): 3/6/9 marks in 30 days give 7/14/30-day bans, enforced first on new bookings and shown on `/bookings`. Behaviour past 9 marks is an assumption pending review |
 | M1-R08 rebooking a previous seat | History list only |
 | M1-R09 operations views and statistics | Not implemented |
 | Seat catalogue in D; notification delivery; `D_ADMIN` deactivation | Need D (Herman) |

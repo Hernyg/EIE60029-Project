@@ -39,7 +39,25 @@ Booking `status` values: `upcoming`, `checked_in`, `completed`, `cancelled`, `no
   - `409` `CHECK_IN_NOT_OPEN` (details: `opens_at`), `CHECK_IN_CLOSED`, `NOT_CHECKED_IN` (checkout before check-in), `INVALID_STATE`.
   - `403 PERMISSION_DENIED`; `404` `BOOKING_NOT_FOUND`, `ROOM_NOT_FOUND`; `503 CHECK_IN_UNAVAILABLE`.
 - **Timings:** `M1_CHECK_IN_OPENS_MINUTES` (10) and `M1_NO_SHOW_AFTER_MINUTES` (15) follow proposal P-06 and are pending team agreement.
-- **Not yet:** reminders (T−15, T+10), which need D's notification delivery; bans counting the recorded violations (M1-R11); the 480-minute allowance (M1-R12).
+- **Not yet:** reminders (T−15, T+10), which need D's notification delivery; the 480-minute allowance (M1-R12).
+
+## Bans (EIE-73)
+
+Each no-show is one violation mark. When a mark is recorded, M1 counts the student's marks in the rolling 30 days up to it:
+
+| Marks in the 30-day window | Ban on new bookings |
+| --- | --- |
+| 3 | 7 days (`level` 1) |
+| 6 | 14 days (`level` 2) |
+| 9, then every further 3 | 30 days (`level` 3 and up) |
+
+- **Start:** a ban starts at the triggering mark's time (T+15 of that booking) and ends exactly the given number of days later (half-open). Marks older than 30 days don't count, but an expiring mark never lifts an imposed ban.
+- **Notification:** a `booking_ban` notification is queued with the reason, the mark count and the end date.
+- **Duplicates:** each ban is tied to the mark that triggered it, so sweeps that are retried, restarted or run concurrently can't add a ban or restart one.
+- **Enforcement:** `POST /bookings` returns `403 BOOKING_BANNED` (details: `ends_at`, `level`) **before any other rule**, as in the M1-R12 check order. An idempotent retry of a booking made before the ban still returns that booking. Existing bookings are kept.
+- **`GET /me/standing`** (student session): `{violations_in_window, ban}`, where `ban` is `null` or `{starts_at, ends_at, level, marks_in_window}`. This is P-13: students see their own marks and bans.
+- **Settings:** `M1_BAN_WINDOW_DAYS` (30) and `M1_BAN_DAYS_BY_MARKS` (`{"3":7,"6":14,"9":30}`).
+- **Assumptions pending review:** repeating 30-day bans past 9 marks; bans never overlap in practice, because a banned student can't book and holds at most 2 bookings made before the ban.
 
 ## M2 and M3 endpoints
 
