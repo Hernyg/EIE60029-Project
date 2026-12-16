@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Campus Administration</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/admin.css">
+  <script src="/static/admin.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">Campus<span>Resource platform</span></a>
+    <a href="/">Room catalogue</a>
+  </header>
+  <main class="admin-page">
+    <h1>Administration</h1>
+    <p id="error" role="alert" hidden></p>
+    <p id="notice" role="status" hidden></p>
+    <nav class="admin-nav" aria-label="Administration">
+      <a href="#catalogue" id="catalogue-link" hidden>Rooms and seats</a>
+      <a href="#roles" id="roles-link" hidden>Custom roles</a>
+    </nav>
+    <section id="catalogue" aria-labelledby="catalogue-heading" hidden>
+      <h2 id="catalogue-heading">Rooms and seats</h2>
+      <details id="register-room">
+        <summary>Register a room</summary>
+        <form id="room-create">
+          <div class="fields">
+            <label>Building<input name="building" maxlength="128" required></label>
+            <label>Room number<input name="number" maxlength="128" required></label>
+            <label>Room name<input name="name" maxlength="128" required></label>
+            <label>Ownership<select name="ownership"><option value="university">University</option><option value="department">Department</option></select></label>
+            <label id="department-field" hidden>Department ID<input name="department_id" maxlength="128"></label>
+            <label>Booking mode<select name="booking_mode"><option value="seat">Individual seats</option><option value="whole_room">Whole room</option><option value="both">Both</option></select></label>
+          </div>
+          <p>Set the room's opening hours before activating it for reservations.</p>
+          <button>Register room</button>
+        </form>
+      </details>
+      <label>Room<select id="room-select"></select></label>
+      <p id="room-state"></p>
+      <div id="room-actions" hidden>
+        <form id="room-activity">
+          <button id="room-activity-save" class="secondary">Activate room</button>
+          <p>Deactivation blocks new reservations. Existing reservations stay in place.</p>
+        </form>
+        <details>
+          <summary>Edit room labels</summary>
+          <form id="room-labels">
+            <div class="fields">
+              <label>Edit building<input name="building" maxlength="128" required></label>
+              <label>Edit room number<input name="number" maxlength="128" required></label>
+              <label>Edit room name<input name="name" maxlength="128" required></label>
+            </div>
+            <button>Save room labels</button>
+          </form>
+        </details>
+        <details id="hours-editor">
+          <summary>Edit opening hours</summary>
+          <form id="room-hours">
+            <p>Use Shanghai time. Leave both fields blank for days the room is closed.</p>
+            <div id="hours-list"></div>
+            <button>Save opening hours</button>
+          </form>
+        </details>
+        <div class="seat-work">
+          <form id="seat-editor">
+            <h3>Seats</h3>
+            <label>Seat<select id="seat-select"><option value="">New seat</option></select></label>
+            <label>Seat number<input name="number" maxlength="128" required></label>
+            <label>Power outlet<select name="outlet_type"><option value="none">None</option><option value="fixed">Fixed outlet</option><option value="power_track">Power track</option></select></label>
+            <button id="seat-save">Register seat</button>
+          </form>
+          <form id="seat-activity" hidden>
+            <button id="seat-activity-save" class="secondary">Activate seat</button>
+          </form>
+        </div>
+      </div>
+    </section>
+    <section id="roles" aria-labelledby="roles-heading" hidden>
+      <h2 id="roles-heading">Custom roles</h2>
+      <label>Custom role<select id="role-select"><option value="">New role</option></select></label>
+      <form id="role-editor">
+        <label id="role-id-label">New role ID<input name="role_id" maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9_.:\-]*" required></label>
+        <fieldset><legend>Permissions</legend><div id="permission-fields"></div></fieldset>
+        <button id="role-save">Create role</button>
+      </form>
+      <form id="role-members" hidden>
+        <h3>Membership</h3>
+        <label>Account ID<input name="user_id" maxlength="128" required></label>
+        <div class="actions">
+          <button value="PUT">Assign role</button>
+          <button class="secondary" value="DELETE">Remove role</button>
+        </div>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

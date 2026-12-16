@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     # D is reached over HTTP only (AGENTS.md boundaries).
     d_base_url: str = "http://127.0.0.1:8000"
     http_timeout_seconds: float = Field(default=3.0, gt=0)
+    d_service_token: str = Field(default="", repr=False)
+    notification_poll_seconds: int = Field(default=30, ge=0)
     # Service credentials for M2/M3 restriction calls. SH-03 has not agreed a mechanism; these
     # shared secrets are an MVP stand-in. An empty value disables that caller (fail closed).
     m2_service_token: str = Field(default="", repr=False)

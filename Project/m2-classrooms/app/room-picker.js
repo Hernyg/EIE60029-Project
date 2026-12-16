@@ -81,5 +81,16 @@ export function mountRoomPicker(container, request = globalThis.fetch.bind(globa
   }
 
   more.onclick = loadPage;
-  return { select, ready: loadPage() };
+  function selectRoom(roomId) {
+    if (!roomIds.has(roomId)) {
+      const current = document.createElement("option");
+      current.value = roomId;
+      current.textContent = `Current room (${roomId})`;
+      select.append(current);
+      roomIds.add(roomId);
+    }
+    select.disabled = false;
+    select.value = roomId;
+  }
+  return { select, ready: loadPage(), selectRoom };
 }

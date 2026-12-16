@@ -15,7 +15,9 @@ D_KEYS = (
 # The *_M1_SERVICE_TOKEN values are shared secrets M2/M3 present to M1 (EIE-66 MVP stand-in;
 # the service credential mechanism is still open in SH-03). M2_D_SERVICE_TOKEN is the secret M2
 # sends to D in X-Service-Token for the EIE-69 approval routes.
-M3_KEYS = (
+MODULE_KEYS = (
+    "M1_D_SERVICE_TOKEN",
+    "M3_D_SERVICE_TOKEN",
     "M3_OWNER_PASSWORD",
     "M3_APP_PASSWORD",
     # Derives M1's daily room check-in codes (EIE-72).
@@ -35,7 +37,7 @@ def credentials(keys):
 # A known key with an empty value, e.g. a line copied from .env.example. Comments never match.
 EMPTY = re.compile(
     r"(?m)^([ \t]*(?:export[ \t]+)?("
-    + "|".join(D_KEYS + M3_KEYS)
+    + "|".join(D_KEYS + MODULE_KEYS)
     + r")[ \t]*=)[ \t]*(?=\r?\n|\r|\Z)"
 )
 
@@ -43,7 +45,7 @@ EMPTY = re.compile(
 def initialize(destination):
     try:
         with destination.open("x", encoding="utf-8", newline="\n") as file:
-            file.write(credentials(D_KEYS + M3_KEYS))
+            file.write(credentials(D_KEYS + MODULE_KEYS))
         return "Created ignored Project/.env; keep its values private."
     except FileExistsError:
         with destination.open("r+", encoding="utf-8", newline="") as file:
@@ -53,7 +55,7 @@ def initialize(destination):
                 lambda match: match.group(1) + secrets.token_urlsafe(32), current
             )
             existing = set(re.findall(r"(?m)^[ \t]*(?:export[ \t]+)?(\w+)[ \t]*=", updated))
-            missing = [key for key in M3_KEYS if key not in existing]
+            missing = [key for key in MODULE_KEYS if key not in existing]
             if missing:
                 if updated and not updated.endswith(("\n", "\r")):
                     updated += "\n"

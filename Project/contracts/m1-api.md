@@ -9,13 +9,24 @@ Authenticate with the D session: `Authorization: Bearer <D session token>`. M1 c
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /availability?starts_at&ends_at[&room_id][&outlet_type]` | Seats with `reservable` and `reasons[]`: `{"source": "M2_APPROVAL"\|"M3_REPAIR", "record_id"}`, `M1_BOOKING`, `ROOM_CLOSED`, `SEAT_INACTIVE`, `DEPARTMENT_NOT_ALLOWED`, `DEPARTMENT_UNKNOWN`. Period up to 24 hours. `outlet_type`: `none`, `fixed`, `power_track` |
-| `GET /rooms/{room_id}/seats` | Seats of a room (temporary M1 catalogue) |
+| `GET /rooms/{room_id}/seats` | Seats with current D labels, outlets and status, restricted to existing M1-bookable IDs |
 | `POST /bookings` | Body `{seat_id, starts_at, ends_at}`. Optional `Idempotency-Key` header: same key and body → `200` with the original booking; different body → `409 IDEMPOTENCY_MISMATCH` |
 | `GET /bookings[?status&limit&offset]` | Own bookings, newest first |
 | `GET /bookings/{id}` | Own booking; others' bookings return `404` |
+| `POST /bookings/{id}/rebook` | Body `{starts_at, ends_at}`. Book the seat from your own booking for a new period under current booking rules. Unowned and unknown bookings return `404 BOOKING_NOT_FOUND`. Returns `201` for creation or `200` for an idempotent retry using the same `Idempotency-Key`. |
 | `POST /bookings/{id}/cancel` | Upcoming bookings until 15 minutes after start; repeat is a no-op `200` |
 
 Booking errors: `422` `INVALID_DURATION`, `INVALID_START_TIME`, `OUTSIDE_BOOKING_WINDOW`, `OUTSIDE_OPENING_HOURS`; `403` `DEPARTMENT_NOT_ALLOWED`, `DEPARTMENT_UNKNOWN`, `PERMISSION_DENIED`; `404` `SEAT_NOT_FOUND`; `409` `BOOKING_OVERLAP`, `ACTIVE_BOOKING_LIMIT`, `SEAT_RESTRICTED` (details list the restrictions), `SEAT_UNAVAILABLE`, `ROOM_UNAVAILABLE`, `CANCEL_WINDOW_CLOSED`, `INVALID_STATE`.
+
+D owns room and seat availability. Search uses the live D seat catalogue for the current M1 seat IDs and reports inactive seats as unavailable. Create and rebook verify current room and seat status shortly before inserting. A catalogue outage blocks fresh booking, and existing bookings, history, cancellations and successful idempotent replays remain valid. M1 needs `M1_D_SERVICE_TOKEN` for its internal room-seat catalogue calls. Newly registered seat IDs need a coordinated M1 migration before they can be booked.
+
+## Reservation operations (M1-R09)
+
+`GET /operations/rooms/{room_id}/reservations?starts_at&ends_at[&limit&offset]` requires D's explicit `reservations.operations.read` grant and a room visible in D's catalogue. Any authenticated user without the grant receives `403`. The operation lists reservations overlapping a period of at most 24 hours and returns `items`, `total`, `limit`, and `offset`. Reservation entries contain only the seat ID, start, end and status. The browser uses D's existing same-origin relay at `/api/v1/reservations/operations/rooms/{room_id}/reservations`.
+
+## Notifications (M1-R07)
+
+The periodic M1 sweep queues T−15 and T+10 reminders when applicable. It reuses the existing per-booking event uniqueness constraint. Bookings made within 15 minutes receive no past T−15 reminder. Obsolete reminders are retained without a delivery timestamp and excluded from forwarding. Set a matching `M1_D_SERVICE_TOKEN` on the M1 and D services to forward events to D's authenticated internal intake endpoint. The two reminder kinds carry a `valid_until` cutoff so D can suppress late delivery. M1 records the handoff after a matching durable receipt. Actual notification provider and production delivery remain separate. `M1_NOTIFICATION_POLL_SECONDS` defaults to 30; setting it to 0 disables the poller.
 
 ## Attendance (EIE-72)
 
@@ -42,7 +53,7 @@ Booking `status` values: `upcoming`, `checked_in`, `completed`, `cancelled`, `no
   - `409` `CHECK_IN_NOT_OPEN` (details: `opens_at`), `CHECK_IN_CLOSED`, `NOT_CHECKED_IN` (checkout before check-in), `INVALID_STATE`.
   - `403 PERMISSION_DENIED`; `404` `BOOKING_NOT_FOUND`, `ROOM_NOT_FOUND`; `503 CHECK_IN_UNAVAILABLE`.
 - **Timings:** `M1_CHECK_IN_OPENS_MINUTES` (10) and `M1_NO_SHOW_AFTER_MINUTES` (15) follow proposal P-06 and are pending team agreement.
-- **Not yet:** reminders (T−15, T+10), which need D's notification delivery; the 480-minute allowance (M1-R12).
+- **Not yet:** the 480-minute allowance (M1-R12).
 
 ## Bans (EIE-73)
 

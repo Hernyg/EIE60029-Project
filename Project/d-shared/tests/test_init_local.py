@@ -22,7 +22,7 @@ def test_an_empty_key_copied_from_the_example_is_filled_in(tmp_path):
     assert filled["POSTGRES_PASSWORD"] == "keep-me"
     assert len(filled["M1_CHECK_IN_SECRET"]) >= 32
     assert list(filled).count("M1_CHECK_IN_SECRET") == 1
-    assert all(filled[key] for key in init_local.M3_KEYS)
+    assert all(filled[key] for key in init_local.MODULE_KEYS)
     before = env.read_bytes()
     init_local.initialize(env)
     assert env.read_bytes() == before  # a rerun changes nothing
