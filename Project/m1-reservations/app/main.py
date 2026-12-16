@@ -56,12 +56,16 @@ def create_app(settings=None, clock=None, http=None):
         if settings.sweep_seconds:
 
             def loop():
-                while not stop.wait(settings.sweep_seconds):
+                # Run at once on start-up, so no-shows missed during an outage are settled
+                # before M2 or M3 see them as conflicts, then every interval.
+                while True:
                     try:
                         attendance.sweep()
                     except Exception as exc:
                         # No connection strings, user data or credentials in logs.
                         logger.error("M1 sweep failed (%s); retrying.", type(exc).__name__)
+                    if stop.wait(settings.sweep_seconds):
+                        break
 
             worker = threading.Thread(target=loop, name="m1-sweep", daemon=True)
             worker.start()
