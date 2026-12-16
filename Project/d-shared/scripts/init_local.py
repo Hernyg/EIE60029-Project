@@ -20,6 +20,8 @@ MODULE_KEYS = (
     "M3_D_SERVICE_TOKEN",
     "M3_OWNER_PASSWORD",
     "M3_APP_PASSWORD",
+    # Derives M1's daily room check-in codes (EIE-72).
+    "M1_CHECK_IN_SECRET",
     "M1_OWNER_PASSWORD",
     "M1_APP_PASSWORD",
     "M2_M1_SERVICE_TOKEN",
@@ -32,6 +34,14 @@ def credentials(keys):
     return "".join(f"{key}={secrets.token_urlsafe(32)}\n" for key in keys)
 
 
+# A known key with an empty value, e.g. a line copied from .env.example. Comments never match.
+EMPTY = re.compile(
+    r"(?m)^([ \t]*(?:export[ \t]+)?("
+    + "|".join(D_KEYS + MODULE_KEYS)
+    + r")[ \t]*=)[ \t]*(?=\r?\n|\r|\Z)"
+)
+
+
 def initialize(destination):
     try:
         with destination.open("x", encoding="utf-8", newline="\n") as file:
@@ -40,14 +50,22 @@ def initialize(destination):
     except FileExistsError:
         with destination.open("r+", encoding="utf-8", newline="") as file:
             current = file.read()
-            existing = set(re.findall(r"(?m)^[ \t]*(?:export[ \t]+)?(\w+)[ \t]*=", current))
+            # Fill empty values in place, keeping each line's form and line ending.
+            updated, filled = EMPTY.subn(
+                lambda match: match.group(1) + secrets.token_urlsafe(32), current
+            )
+            existing = set(re.findall(r"(?m)^[ \t]*(?:export[ \t]+)?(\w+)[ \t]*=", updated))
             missing = [key for key in MODULE_KEYS if key not in existing]
             if missing:
-                if current and not current.endswith(("\n", "\r")):
-                    file.write("\n")
-                file.write(credentials(missing))
-                return "Added missing module keys to Project/.env; existing values preserved."
-        return "Project/.env already has module credentials; left unchanged."
+                if updated and not updated.endswith(("\n", "\r")):
+                    updated += "\n"
+                updated += credentials(missing)
+            if not filled and not missing:
+                return "Project/.env already has module credentials; left unchanged."
+            file.seek(0)
+            file.write(updated)
+            file.truncate()
+        return "Filled empty or missing keys in Project/.env; existing values preserved."
 
 
 if __name__ == "__main__":

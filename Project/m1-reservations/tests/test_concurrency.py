@@ -9,6 +9,7 @@ import time
 
 import pytest
 from conftest import at
+from sqlalchemy import text
 
 from app.errors import Error
 from app.schemas import BookingRequest, RestrictionRequest
@@ -92,3 +93,107 @@ def test_c11_booking_and_approval_never_both_succeed(app, owner, round_):
         lambda: restrictions.create("M2_APPROVAL", "app-0099", approval, "user-approver"),
     )
     assert codes(results) in (["201", "BOOKING_CONFLICT"], ["201", "SEAT_RESTRICTED"])
+
+
+# ---- a restriction against a simultaneous check-in or no-show (PR 19 review, item 2) -------
+
+
+def waiting_on_a_lock(owner):
+    with owner.connect() as conn:
+        return conn.execute(text("SELECT count(*) FROM pg_locks WHERE NOT granted")).scalar_one()
+
+
+def while_held(owner, change, params, call):
+    """Hold an uncommitted change to a booking, run `call` until it waits for that change's
+    row lock, then commit the change. Returns the call's result or Error."""
+    outcome = []
+
+    def run():
+        try:
+            outcome.append(call())
+        except Error as exc:
+            outcome.append(exc)
+
+    with owner.connect() as conn:
+        transaction = conn.begin()
+        conn.execute(text(change), params)
+        thread = threading.Thread(target=run)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while not waiting_on_a_lock(owner) and thread.is_alive():
+            assert time.monotonic() < deadline, "the restriction never waited for the booking"
+            time.sleep(0.02)
+        transaction.commit()
+    thread.join(timeout=30)
+    return outcome[0]
+
+
+def stored(owner, booking_id):
+    with owner.connect() as conn:
+        row = conn.execute(
+            text("SELECT status FROM m1.bookings WHERE id = :id"), {"id": booking_id}
+        ).one()
+        cancelled = conn.execute(
+            text("""SELECT count(*) FROM m1.notification_outbox
+              WHERE booking_id = :id AND kind = 'booking_cancelled_by_restriction'"""),
+            {"id": booking_id},
+        ).scalar_one()
+    return row.status, cancelled
+
+
+def cancelling_approval(restrictions, record):
+    token = restrictions.preview("room-demo-101", at(3, 10), at(3, 12))["conflict_token"]
+    approval = RestrictionRequest(
+        room_id="room-demo-101",
+        starts_at=at(3, 10),
+        ends_at=at(3, 12),
+        on_booking_conflict="cancel",
+        checked_in_occupants="remain",
+        conflict_token=token,
+    )
+    return lambda: restrictions.create("M2_APPROVAL", record, approval, "user-approver")
+
+
+def kept_or_refused(result):
+    """The restriction either saw the new state or refused because the conflicts changed."""
+    if isinstance(result, Error):
+        return result.code == "CONFLICTS_CHANGED"
+    status, body = result
+    return status == 201 and body["cancelled_bookings"] == []
+
+
+def test_a_restriction_never_overwrites_a_simultaneous_check_in(app, owner, clock):
+    bookings, restrictions = app.state.bookings, app.state.restrictions
+    _, booking = bookings.create(
+        who(bookings, "student"), request("seat-demo-101-01", at(3, 9), at(3, 11))
+    )
+    clock.set(at(3, 9, 5))
+    approve = cancelling_approval(restrictions, "app-0100")
+    result = while_held(
+        owner,
+        """UPDATE m1.bookings SET status = 'checked_in', checked_in_at = :now
+          WHERE id = :id AND status = 'upcoming'""",
+        {"now": at(3, 9, 5), "id": booking["id"]},
+        approve,
+    )
+    assert kept_or_refused(result), result
+    assert stored(owner, booking["id"]) == ("checked_in", 0)
+
+
+def test_a_restriction_never_overwrites_a_simultaneous_no_show(app, owner, clock):
+    bookings, restrictions = app.state.bookings, app.state.restrictions
+    _, booking = bookings.create(
+        who(bookings, "student"), request("seat-demo-101-01", at(3, 9), at(3, 11))
+    )
+    clock.set(at(3, 9, 10))
+    approve = cancelling_approval(restrictions, "app-0101")  # previewed before T+15
+    clock.set(at(3, 9, 16))
+    result = while_held(
+        owner,
+        """UPDATE m1.bookings SET status = 'no_show', ended_at = :ended
+          WHERE id = :id AND status = 'upcoming'""",
+        {"ended": at(3, 9, 15), "id": booking["id"]},
+        approve,
+    )
+    assert kept_or_refused(result), result
+    assert stored(owner, booking["id"]) == ("no_show", 0)

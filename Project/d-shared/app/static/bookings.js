@@ -12,7 +12,7 @@ let pending = null; // The last booking request with an uncertain outcome.
 let rebooking = null;
 
 const OUTLETS = { fixed: "Fixed outlet", power_track: "Power track", none: "No outlet" };
-const STATUSES = { upcoming: "Upcoming", checked_in: "Checked in", completed: "Completed", cancelled: "Cancelled" };
+const STATUSES = { upcoming: "Upcoming", checked_in: "Checked in", completed: "Completed", cancelled: "Cancelled", no_show: "No-show" };
 const REASONS = {
   M1_BOOKING: "Booked",
   M2_APPROVAL: "Room reserved for an approved booking",
@@ -34,6 +34,12 @@ const MESSAGES = {
   SEAT_UNAVAILABLE: "That seat is no longer available. Search again to see free seats.",
   SEAT_RESTRICTED: "The room is unavailable for that time.",
   CANCEL_WINDOW_CLOSED: "This booking can no longer be cancelled.",
+  INVALID_CHECK_IN_CODE: "That room code is not valid today. Use the code shown in the room.",
+  CHECK_IN_LOCKED: "Too many wrong room codes for this booking. Ask staff in the room for help.",
+  CHECK_IN_NOT_OPEN: "Check-in opens 10 minutes before your booking starts.",
+  CHECK_IN_CLOSED: "Check-in closed 15 minutes after the start, so the seat was released.",
+  NOT_CHECKED_IN: "Check in before checking out, or cancel the booking.",
+  CHECK_IN_UNAVAILABLE: "Check-in is not available right now. Please try again shortly.",
   RESERVATIONS_UNAVAILABLE: "The booking service is temporarily unavailable. Please try again shortly.",
 };
 
@@ -260,17 +266,21 @@ function roomName(id) {
 }
 
 function cancelNote(booking) {
+  if (booking.status === "no_show") return "Not checked in within 15 minutes; the seat was released";
+  if (booking.status === "checked_in" && booking.checked_in_at) return `Checked in at ${clock(booking.checked_in_at)}`;
   if (booking.cancel_reason === "user") return "Cancelled by you";
   if (booking.cancelled_by_source_module === "M3_REPAIR") return "Cancelled: room closed for repair";
   if (booking.cancelled_by_source_module === "M2_APPROVAL") return "Cancelled: room reserved for an approved booking";
   return "";
 }
 
-const TONES = { upcoming: "ok", checked_in: "ok", completed: "muted", cancelled: "off" };
+const TONES = { upcoming: "ok", checked_in: "ok", completed: "muted", cancelled: "off", no_show: "off" };
 const CANCEL_GRACE_MS = 15 * 60000; // M1_CANCEL_GRACE_MINUTES; M1 still enforces it
+const CHECK_IN_OPENS_MS = 10 * 60000; // M1_CHECK_IN_OPENS_MINUTES; M1 still enforces it
+const NO_SHOW_MS = 15 * 60000; // M1_NO_SHOW_AFTER_MINUTES; M1 still enforces it
 
-// M1 does not yet move finished bookings to "completed" (check-in/checkout is later work),
-// so an "upcoming" booking whose time has passed is shown by its time instead.
+// M1's sweep runs about once a minute, so for a moment a booking can still read "upcoming"
+// after its time; show it by its time instead.
 function displayStatus(booking) {
   const now = Date.now();
   if (booking.status === "upcoming" && new Date(booking.ends_at).getTime() <= now) return ["Ended", "muted"];
@@ -280,6 +290,71 @@ function displayStatus(booking) {
 
 function cancellable(booking) {
   return booking.status === "upcoming" && Date.now() < new Date(booking.starts_at).getTime() + CANCEL_GRACE_MS;
+}
+
+function checkInOpen(booking) {
+  const starts = new Date(booking.starts_at).getTime();
+  const now = Date.now();
+  return booking.status === "upcoming" && now >= starts - CHECK_IN_OPENS_MS && now < starts + NO_SHOW_MS;
+}
+
+function checkInForm(booking) {
+  const form = document.createElement("form");
+  form.className = "check-in";
+  const input = document.createElement("input");
+  input.inputMode = "numeric";
+  input.autocomplete = "off";
+  input.maxLength = 6;
+  input.placeholder = "Room code";
+  input.required = true;
+  input.setAttribute("aria-label", `Room code for booking ${booking.id}`);
+  const button = document.createElement("button");
+  button.type = "submit";
+  button.textContent = "Check in";
+  form.append(input, button);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    showError("");
+    try {
+      await api(`/api/v1/reservations/bookings/${encodeURIComponent(booking.id)}/check-in`, {
+        method: "POST", body: JSON.stringify({ code: input.value.trim() }),
+      });
+      showNotice(`Checked in to ${booking.seat_id}. Enjoy your study session.`);
+      await loadBookings();
+    } catch (error) {
+      button.disabled = false;
+      showError(error.message);
+    }
+  });
+  return form;
+}
+
+function checkoutButton(booking) {
+  const button = document.createElement("button");
+  button.className = "secondary";
+  button.textContent = "Check out";
+  button.setAttribute("aria-label", `Check out of booking ${booking.id}`);
+  let armed = false;
+  button.addEventListener("click", async () => {
+    if (!armed) {
+      armed = true;
+      button.textContent = "Confirm check-out";
+      return;
+    }
+    button.disabled = true;
+    showError("");
+    try {
+      await api(`/api/v1/reservations/bookings/${encodeURIComponent(booking.id)}/checkout`, { method: "POST", body: "{}" });
+      showNotice(`Checked out of ${booking.seat_id}. The seat is free for others.`);
+      await loadBookings();
+      if (!$("results").hidden) await search();
+    } catch (error) {
+      button.disabled = false;
+      showError(error.message);
+    }
+  });
+  return button;
 }
 
 async function loadBookings() {
@@ -310,6 +385,8 @@ async function loadBookings() {
         status.append(small);
       }
       const action = cell(row, "");
+      if (checkInOpen(booking)) action.append(checkInForm(booking));
+      if (booking.status === "checked_in") action.append(checkoutButton(booking));
       if (cancellable(booking)) action.append(cancelButton(booking));
       action.append(rebookButton(booking));
       $("bookings").append(row);
@@ -353,6 +430,35 @@ function cancelButton(booking) {
     }
   });
   return button;
+}
+
+// ---- administrators: today's room codes for the room displays (P-07 proposal) --------------
+async function showRoomCodes() {
+  $("codes-panel").hidden = false;
+  const data = await api("/api/v1/rooms?limit=100");
+  $("codes").replaceChildren();
+  const cells = [];
+  for (const room of data.items.filter((r) => r.booking_modes.includes("seat"))) {
+    const row = document.createElement("tr");
+    const name = cell(row, room.name);
+    const small = document.createElement("small");
+    small.textContent = room.building;
+    name.append(small);
+    const value = cell(row, "…");
+    value.className = "room-code";
+    $("codes").append(row);
+    cells.push([room, value]);
+  }
+  await Promise.all(cells.map(async ([room, value]) => {
+    try {
+      const result = await api(`/api/v1/reservations/rooms/${encodeURIComponent(room.id)}/check-in-code`);
+      value.textContent = result.code;
+      $("codes-date").textContent = `Codes for ${dayLabel(result.date)} · they change at midnight, Shanghai time`;
+    } catch (error) {
+      value.textContent = "Unavailable";
+      showError(error.message);
+    }
+  }));
 }
 
 function rebookButton(booking) {
@@ -475,10 +581,12 @@ async function start() {
     const canOperate = me.permissions.includes("reservations.operations.read");
     if (!canBook) {
       for (const section of document.querySelectorAll("main section")) section.hidden = true;
-      if (!canOperate) {
-        showNotice("Seat booking is available to students and teachers.");
-        return;
-      }
+    }
+    const canShowCodes = me.roles.includes("administrator");
+    if (canShowCodes) await showRoomCodes();
+    if (!canBook && !canOperate) {
+      if (!canShowCodes) showNotice("Seat booking is available to students and teachers.");
+      return;
     }
     await loadRooms();
     if (canOperate) {

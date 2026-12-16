@@ -706,6 +706,9 @@ def create_app(settings=None, clock=None):
     @app.get("/api/v1/reservations/bookings/{booking_id}", include_in_schema=False)
     @app.post("/api/v1/reservations/bookings/{booking_id}/rebook", include_in_schema=False)
     @app.post("/api/v1/reservations/bookings/{booking_id}/cancel", include_in_schema=False)
+    @app.post("/api/v1/reservations/bookings/{booking_id}/check-in", include_in_schema=False)
+    @app.post("/api/v1/reservations/bookings/{booking_id}/checkout", include_in_schema=False)
+    @app.get("/api/v1/reservations/rooms/{room_id}/check-in-code", include_in_schema=False)
     async def reservations(request: Request, token=Depends(repair_session)):
         booking_id = request.path_params.get("booking_id")
         if booking_id is not None and not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", booking_id):
@@ -722,8 +725,15 @@ def create_app(settings=None, clock=None):
         unavailable = Error(
             503, "RESERVATIONS_UNAVAILABLE", "Booking service temporarily unavailable."
         )
+        # module_errors: M1's own 503 (such as CHECK_IN_UNAVAILABLE) reaches the page.
         return await relay(
-            request, token, settings.m1_base_url, "/api/v1/reservations", unavailable, extra
+            request,
+            token,
+            settings.m1_base_url,
+            "/api/v1/reservations",
+            unavailable,
+            extra,
+            module_errors=True,
         )
 
     # EIE-69: M2 classroom applications. Explicit allowlist of the routes the teacher page and

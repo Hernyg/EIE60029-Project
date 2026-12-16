@@ -143,6 +143,8 @@ services:
       M1_NOTIFICATION_POLL_SECONDS: ${M1_NOTIFICATION_POLL_SECONDS:-30}
       M1_M2_SERVICE_TOKEN: ${M2_M1_SERVICE_TOKEN:?Run scripts/init_local.py to add M1 credentials}
       M1_M3_SERVICE_TOKEN: ${M3_M1_SERVICE_TOKEN:?Run scripts/init_local.py to add M1 credentials}
+      M1_CHECK_IN_SECRET: ${M1_CHECK_IN_SECRET:?Run scripts/init_local.py to add the M1 check-in secret}
+      M1_SWEEP_SECONDS: ${M1_SWEEP_SECONDS:-60}
     ports: ["127.0.0.1:${M1_PORT:-8001}:8001"]
     depends_on:
       d: {condition: service_healthy}
