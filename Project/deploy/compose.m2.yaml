@@ -46,3 +46,8 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+  m3:
+    environment:
+      M3_M2_BASE_URL: ${M3_M2_BASE_URL:-}
+      M3_M2_SERVICE_TOKEN: ${M2_M3_SERVICE_TOKEN:-}

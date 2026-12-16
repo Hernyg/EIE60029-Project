@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.classroom_client import ClassroomClient
 from app.clients import AvailabilityClient, DirectoryClient
 from app.schemas import (
     ERROR_RESPONSES,
@@ -50,6 +51,9 @@ def create_app(settings=None, clock=None, http=None):
         clock,
         DirectoryClient(settings.d_base_url, http),
         AvailabilityClient(settings.m1_base_url, http, settings.m1_service_token),
+        ClassroomClient(settings.m2_base_url, http, settings.m2_service_token)
+        if settings.m2_base_url and settings.m2_service_token
+        else None,
     )
 
     @asynccontextmanager

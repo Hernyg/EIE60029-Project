@@ -174,6 +174,10 @@ class ClassroomClient:
             authorization=authorization,
             json=request.model_dump(mode="json"),
         )
+        return self._matching_result(result, request)
+
+    @staticmethod
+    def _matching_result(result, request):
         scope = ("ticket_id", "room_id", "m3_restriction_id", "starts_at", "ends_at")
         if any(getattr(result, field) != getattr(request, field) for field in scope) or {
             (item.application_id, item.approval_attempt_id) for item in result.items
@@ -181,8 +185,11 @@ class ClassroomClient:
             raise Unavailable("M2 returned a result for the wrong repair scope")
         return result
 
-    def status(self, operation_id):
-        return self._operation("GET", operation_id)
+    def status(self, operation_id, payload=None):
+        result = self._operation("GET", operation_id)
+        if payload is not None:
+            return self._matching_result(result, CancellationRequest.model_validate(payload))
+        return result
 
     def _operation(self, method, operation_id, **kwargs):
         if not operation_id or len(operation_id) > 64 or operation_id in (".", ".."):
