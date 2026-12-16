@@ -100,10 +100,10 @@ Only these routes are relayed. Anything else, including M2's repair-coordination
 - **Application IDs** must match `[a-zA-Z0-9-]{1,80}`; anything else returns `404 APPLICATION_NOT_FOUND` without calling M2.
 - **Errors.** M2's `2xx` and `4xx` responses pass through. A `503` with M2's own `{"error":{"code","message"}}` body also passes through, so the page can show messages such as `M1_UNAVAILABLE` (refresh before retrying) or `ROOM_POLICY_UNAVAILABLE`. This is the only difference from the M1/M3 relays. Other `5xx` responses, invalid bodies, timeouts (3 s) and connection failures become `503 APPLICATIONS_UNAVAILABLE`. D never replays writes.
 
-**Remaining.**
-- A D page (for example `/classrooms`) that serves M2's teacher and approver UI. The UI's injected request function would map `/api/v1/applications…` to `/api/v1/classrooms/applications…`.
-- M2's real D policy client (Natalia, PR #17). M2's `RoomPolicy.can_decide(actor, room_id, stage)` does not receive the approver's bearer session, which the authority endpoint requires, so the protocol needs the token passed through.
-- Merging the M2 Compose service from the EIE-48 work.
+The authenticated teacher page at `/classrooms` and approver page at
+`/classrooms/approvals` map M2's application calls to the same-origin relay.
+Both pages require a running M2 service, which is being packaged in the delivery
+pipeline work.
 
 ## Fudan working-day calendar (remaining work)
 

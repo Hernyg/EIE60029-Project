@@ -89,6 +89,40 @@ def login(client, identifier="DEMO-TEACHER-001"):
     return headers
 
 
+def test_teacher_page_uses_the_shared_session_and_same_origin_assets(
+    owner, database_urls, clock, fake_m2
+):
+    base_url, _ = fake_m2
+    with browser(database_urls, clock, base_url) as client:
+        denied = client.get("/classrooms", follow_redirects=False)
+        assert denied.status_code == 303 and denied.headers["location"] == "/"
+        login(client)
+        page = client.get("/classrooms")
+        assert page.status_code == 200
+        assert 'id="application-form"' in page.text
+        assert 'src="/static/classrooms.js"' in page.text
+        script = client.get("/classrooms/assets/classroom-applications.js")
+        assert script.status_code == 200
+        assert "mountClassroomApplications" in script.text
+        assert client.get("/classrooms/assets/README.md").status_code == 404
+
+
+def test_approver_page_uses_the_shared_session_and_same_origin_assets(
+    owner, database_urls, clock, fake_m2
+):
+    base_url, _ = fake_m2
+    with browser(database_urls, clock, base_url) as client:
+        denied = client.get("/classrooms/approvals", follow_redirects=False)
+        assert denied.status_code == 303 and denied.headers["location"] == "/"
+        login(client, "DEMO-ROOM-APPROVER-001")
+        page = client.get("/classrooms/approvals")
+        assert page.status_code == 200
+        assert 'id="approval-queue-form"' in page.text
+        script = client.get("/classrooms/assets/approver-dashboard.js")
+        assert script.status_code == 200
+        assert "mountApproverDashboard" in script.text
+
+
 def test_allowlisted_routes_reach_m2_with_a_server_side_bearer(
     owner, database_urls, clock, fake_m2
 ):

@@ -91,22 +91,11 @@ application enters stage 1 or stage 2. An unavailable or invalid deadline
 returns `503 DEADLINE_UNAVAILABLE` and rolls back that stage entry. The default
 remains **24 elapsed hours for development only**; no D working calendar is
 configured and this default is not the approved production expiry policy.
-Herman has named D as the source of Fudan's official working-day calendar,
-including holidays and make-up days, and clarified 24 working hours per stage
-in Asia/Shanghai. The available D API and OpenAPI expose no calendar route.
-`WorkingCalendar.intervals_for(day)` is M2's fail-closed adapter boundary;
-no D URL, holiday list, weekday fallback or working-hours deployment setting
-has been invented. M2 needs Herman to publish:
-
-- A route and service authentication for authoritative calendar days or ranges,
-  with `Asia/Shanghai` dates, explicit working intervals (or an agreed
-  definition of hours counted on each working day), and an explicit closed-day
-  result distinct from missing data.
-- Coverage sufficient to calculate the entire 24-working-hour deadline,
-  including official holidays and make-up workdays; a source revision or
-  effective date and rules for calendar changes after a deadline is stored.
-- Failure, caching and retry semantics. An unavailable or incomplete answer
-  cannot be treated as an ordinary non-working day or as permission to expire.
+D is the source of Fudan's official working-day calendar, including holidays
+and make-up days. M2 can use the draft [D calendar endpoint](../contracts/d-approval-calendar.md)
+with the M2 service credential and M2_DEADLINE_MODE=working_hours. The
+default development mode continues to use elapsed time for local demos.
+Production still needs the approved source snapshot and correction process.
 
 Application versions are checked under a row lock for decisions and edits, and
 earlier decisions remain in append-only application events (`edited` or
@@ -253,7 +242,8 @@ from `Project/m2-classrooms` and open
 `http://127.0.0.1:8765/preview/classroom-applications-demo.html`. It injects
 sample catalogue, application and history responses; no D or M2 service or
 credential is used. Reviewers can select a room, load the next room page,
-submit a request, open details, and load the next overview and history pages.
+submit a request, open details, edit or withdraw an eligible request, and load
+the next overview and history pages.
 The preview also supports `?scenario=empty`, `denied`, `service`,
 `detail-service`, `history-service`, `conflict`, `closed`, `rooms-empty`, and
 `rooms-denied` to reproduce empty, authorization, retry, conflict, closed-room
@@ -261,37 +251,20 @@ and catalogue states. Use `?scenario=race` to
 check rapid detail selection. These scenarios simulate API responses and do
 not verify production authentication, persistence or M1 restrictions.
 
-To view the preview on D's authenticated origin, start D using its local setup guide.
-From `Project/`, copy the M2 assets into the local D container:
-
-```sh
-docker compose cp m2-classrooms/app/room-picker.js d:/service/app/static/room-picker.js
-docker compose cp m2-classrooms/app/classroom-applications.js d:/service/app/static/classroom-applications.js
-docker compose cp m2-classrooms/preview/classroom-applications.html d:/service/app/static/classroom-applications.html
-docker compose cp m2-classrooms/preview/classroom-applications-preview.js d:/service/app/static/classroom-applications-preview.js
-docker compose cp m2-classrooms/preview/classroom-applications.css d:/service/app/static/classroom-applications.css
-```
-
-These are copied assets. After changing M2 JavaScript or CSS, copy the updated
-files again and hard-refresh the D-hosted preview; an older CSS copy can still
-show the previous error-colored submission notice.
-
-Sign in on D, then open
-[the application preview](http://127.0.0.1:8000/static/classroom-applications.html).
-D's `GET /api/v1/rooms` supplies room choices. The preview leaves submission and
-the overview disconnected because D currently has no classroom application bridge,
-and the D browser session cookie cannot be sent to M2's bearer-only API by this page.
-It does not request a token from the user or store a bearer credential.
+For real use, start D and M2 with [D's M2 relay configured](../d-shared/README.md#contracts-and-limits).
+Sign in on D as a teacher and open **Classrooms**. D serves the M2 browser
+assets, supplies room choices through its catalogue, and relays classroom
+requests using the authenticated session. The browser handles the shared
+session cookie and CSRF token. D adds the delegated bearer credential on
+the server.
 
 The reusable `mountClassroomApplications(root, { request, roomRequest })` controller
 accepts an authenticated `request(path, options)` function and calls M2's real
-create, list, detail and events endpoints, and exposes client calls for edit and
-withdrawal, and an approver room-history call. `roomRequest` calls D's room catalogue. Entered times are campus time
+create, list, detail, edit, withdrawal and events endpoints, and exposes
+an approver room-history call. `roomRequest` calls D's room catalogue. Entered times are campus time
 (Asia/Shanghai) whatever the device time zone, and displayed times are labelled
 Shanghai time.
-An approved D same-origin proxy can supply these functions after its contract exists.
-The controller handles 401, 403, 409, stale-version, 422 and 503 responses. It does
-not yet render withdrawal or editing controls.
+The controller handles 401, 403, 409, stale-version, 422 and 503 responses.
 It offers retry controls after failed overview, detail or history requests and
 shows room-specific validation messages when M2 supplies them.
 Run `node --test tests/room-picker.test.mjs tests/classroom-applications.test.mjs`

@@ -15,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.applications import ApplicationForbidden, ApplicationRequest
 from app.clients import DIdentity, M1Gateway, RoomPolicy, UnavailableRoomPolicy
+from app.d_calendar import DWorkingHoursDeadline
 from app.d_policy import DRoomPolicy
 from app.deadlines import DEVELOPMENT_STAGE_DEADLINE, DeadlineCalculator
 from app.errors import Problem
@@ -141,6 +142,14 @@ def create_app(
             record_id,
         )
 
+    if deadline_calculator is None:
+        if settings.deadline_mode == "working_hours":
+            deadline_calculator = DWorkingHoursDeadline(
+                client, settings.d_base_url, settings.d_service_token.get_secret_value()
+            )
+        else:
+            deadline_calculator = DEVELOPMENT_STAGE_DEADLINE
+
     workflow = Workflow(
         engine,
         clock,
@@ -154,7 +163,7 @@ def create_app(
         ),
         gateway,
         settings.timeout_actor_id,
-        deadline_calculator if deadline_calculator is not None else DEVELOPMENT_STAGE_DEADLINE,
+        deadline_calculator,
     )
 
     m3_service = M3ServiceAuthorizer(identity, settings.m3_service_token.get_secret_value())

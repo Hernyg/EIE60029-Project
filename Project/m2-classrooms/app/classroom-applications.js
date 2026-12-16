@@ -51,6 +51,19 @@ function campusWallClock(instant) {
   return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
 }
 
+export function campusTimeInput(instant) {
+  return new Date(campusWallClock(instant)).toISOString().slice(0, 19);
+}
+
+export function applicantActions(application, now = Date.now()) {
+  const ready = Number.isInteger(application.version) && !application.pending_action;
+  const pending = ready && ["pending_level_1", "pending_level_2"].includes(application.status)
+    && (!application.stage_deadline || Date.parse(application.stage_deadline) > now);
+  const futureBooking = ready && application.status === "approved"
+    && Date.parse(application.starts_at) > now;
+  return { edit: pending && !application.approval_attempt_id, withdraw: pending || futureBooking };
+}
+
 export function campusTimeToIso(value) {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(value));
   if (!match) return null;
@@ -232,10 +245,8 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
   let refreshQueued = false;
   let selectedDetail = 0;
 
-  const roomPicker = mountRoomPicker(
-    root.querySelector("#room-picker"),
-    roomRequest || (() => Promise.reject(new Error("Catalogue connection unavailable")))
-  );
+  const catalogue = roomRequest || (() => Promise.reject(new Error("Catalogue connection unavailable")));
+  const roomPicker = mountRoomPicker(root.querySelector("#room-picker"), catalogue);
   const client = request ? applicationClient(request) : null;
   submit.disabled = !client;
   more.hidden = true;
@@ -245,6 +256,119 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
     target.hidden = false;
     target.dataset.state = "error";
     target.classList.add("error-text");
+  }
+
+  function actionButton(text) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary";
+    button.textContent = text;
+    return button;
+  }
+
+  function editField(name, labelText, value, type) {
+    const label = document.createElement("label");
+    const input = document.createElement(type ? "input" : "textarea");
+    if (type) {
+      input.type = type;
+      input.step = "1";
+    }
+    input.name = name;
+    input.required = true;
+    input.value = value;
+    label.append(labelText, input);
+    return label;
+  }
+
+  function appendApplicantActions(application, currentDetail) {
+    const id = application.application_id;
+    const allowed = applicantActions(application);
+    const controls = document.createElement("div");
+    controls.className = "applicant-actions";
+    const status = paragraph(document, "");
+    status.role = "status";
+    status.hidden = true;
+    const edit = actionButton("Edit application");
+    const withdraw = actionButton("Withdraw application");
+    const refresh = actionButton("Refresh details");
+    const actions = [refresh];
+    if (allowed.edit) actions.unshift(edit);
+    if (allowed.withdraw) actions.unshift(withdraw);
+    controls.append(...actions, status);
+    detail.append(controls);
+    refresh.addEventListener("click", () => showDetail(id));
+
+    let submitting = false;
+    async function perform(change, save) {
+      if (submitting) return;
+      submitting = true;
+      for (const button of actions) button.disabled = true;
+      if (save) save.disabled = true;
+      status.hidden = true;
+      try {
+        await change();
+        await loadList(true);
+        if (currentDetail === selectedDetail) await showDetail(id);
+      } catch (error) {
+        if (currentDetail === selectedDetail) showError(status, error);
+      } finally {
+        submitting = false;
+        for (const button of actions) button.disabled = false;
+        if (save) save.disabled = false;
+      }
+    }
+
+    withdraw.addEventListener("click", () => {
+      if (document.defaultView.confirm("Withdraw this classroom application?")) {
+        perform(() => client.withdraw(id, application.version));
+      }
+    });
+    edit.addEventListener("click", () => {
+      const editor = document.createElement("form");
+      const room = document.createElement("div");
+      const initialStart = campusTimeInput(application.starts_at);
+      const initialEnd = campusTimeInput(application.ends_at);
+      const start = editField("starts_at", "Starts at (Shanghai time)", initialStart, "datetime-local");
+      const end = editField("ends_at", "Ends at (Shanghai time)", initialEnd, "datetime-local");
+      const purpose = editField("purpose", "Purpose", application.purpose);
+      const save = actionButton("Save changes");
+      save.type = "submit";
+      const close = actionButton("Cancel edit");
+      editor.append(
+        room, start, end, purpose,
+        paragraph(document, "Changing the room or time restarts approval."),
+        save, " ", close,
+      );
+      const picker = mountRoomPicker(room, catalogue, { initialRoom: application.room_id });
+      controls.insertBefore(editor, status);
+      edit.hidden = true;
+      withdraw.hidden = true;
+      purpose.querySelector("textarea").focus();
+      close.addEventListener("click", () => {
+        if (submitting) return;
+        editor.remove();
+        status.hidden = true;
+        edit.hidden = false;
+        withdraw.hidden = false;
+        edit.focus();
+      });
+      editor.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (picker.select.disabled) return;
+        try {
+          const payload = applicationPayload(editor);
+          for (const field of ["starts_at", "ends_at"]) {
+            if (campusTimeInput(payload[field]) === campusTimeInput(application[field])) {
+              payload[field] = application[field];
+            }
+          }
+          perform(() => client.edit(id, payload, application.version), save);
+        } catch (error) {
+          showError(status, error);
+          editor.elements.namedItem(error.field)?.focus();
+        }
+      });
+    });
   }
 
   async function loadList(reset = false) {
@@ -338,6 +462,7 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
           `Waiting to complete ${application.pending_action}. Refresh for an update.`,
         ));
       }
+      appendApplicantActions(application, currentDetail);
 
       const historyHeading = document.createElement("h4");
       historyHeading.textContent = "Decision history";

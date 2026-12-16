@@ -21,7 +21,8 @@ jobs:
         working-directory: Project
         run: |
           python d-shared/scripts/init_local.py
-          docker compose up --build -d --wait
+          docker compose build d m1 m3
+          docker compose up --no-build -d --wait
       - name: Verify M3 business rules, schema and contract
         working-directory: Project/m3-repairs
         run: |

@@ -37,7 +37,8 @@ jobs:
       - name: Build and verify container startup
         working-directory: Project
         run: |
-          docker compose up --build -d --wait d
+          docker compose build d
+          docker compose up --no-build -d --wait d
           curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/health/ready
       - name: Stop test environment
         if: always()

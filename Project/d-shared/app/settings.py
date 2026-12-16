@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     m3_base_url: str = "http://127.0.0.1:8002"
     m1_base_url: str = "http://127.0.0.1:8001"
     m2_base_url: str = "http://127.0.0.1:8003"
+    working_calendar_file: Path | None = None
+    working_calendar_required: bool = False
     # EIE-69: secret M2 sends in X-Service-Token. Empty rejects every M2 service call.
     m2_service_token: str = Field(default="", repr=False)
     m1_service_token: str = Field(default="", repr=False)
