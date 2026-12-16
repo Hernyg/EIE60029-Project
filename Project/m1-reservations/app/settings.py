@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     max_duration_hours: int = Field(default=4, ge=1, le=24)
     booking_window_hours: int = Field(default=72, ge=1)
     max_active_bookings: int = Field(default=2, ge=1)
+    # M1-R12 (proposal): charged minutes allowed in any rolling window of this many hours.
+    allowance_minutes: int = Field(default=480, ge=1)
+    allowance_window_hours: int = Field(default=24, ge=1)
     cancel_grace_minutes: int = Field(default=15, ge=0)
     # Attendance (M1-R05..R07, P-06, P-07). Check-in is open from `check_in_opens_minutes`
     # before the start until `no_show_after_minutes` after it (exclusive); after that the

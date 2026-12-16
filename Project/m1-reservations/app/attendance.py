@@ -13,14 +13,10 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 
 from app.errors import Error
+from app.rules import round_up_to_minute
 from app.store import LOCK_ROOM, lock, settle_no_shows
 
 CODE_DIGITS = 6
-
-
-def round_up_to_minute(moment):
-    whole = moment.replace(second=0, microsecond=0)
-    return whole if whole == moment else whole + timedelta(minutes=1)
 
 
 class Attendance:

@@ -30,6 +30,7 @@ const MESSAGES = {
   DEPARTMENT_UNKNOWN: "Your department is not recorded, so department rooms cannot be booked.",
   BOOKING_OVERLAP: "You already have a booking during that time.",
   ACTIVE_BOOKING_LIMIT: "You already hold 2 active bookings. Cancel one before booking another.",
+  ALLOWANCE_EXCEEDED: "This booking would take you over 8 hours of seat time in 24 hours. Choose a shorter or later time.",
   SEAT_UNAVAILABLE: "That seat is no longer available. Search again to see free seats.",
   SEAT_RESTRICTED: "The room is unavailable for that time.",
   CANCEL_WINDOW_CLOSED: "This booking can no longer be cancelled.",

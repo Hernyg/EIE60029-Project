@@ -42,7 +42,25 @@ Booking `status` values: `upcoming`, `checked_in`, `completed`, `cancelled`, `no
   - `409` `CHECK_IN_NOT_OPEN` (details: `opens_at`), `CHECK_IN_CLOSED`, `NOT_CHECKED_IN` (checkout before check-in), `INVALID_STATE`.
   - `403 PERMISSION_DENIED`; `404` `BOOKING_NOT_FOUND`, `ROOM_NOT_FOUND`; `503 CHECK_IN_UNAVAILABLE`.
 - **Timings:** `M1_CHECK_IN_OPENS_MINUTES` (10) and `M1_NO_SHOW_AFTER_MINUTES` (15) follow proposal P-06 and are pending team agreement.
-- **Not yet:** reminders (T−15, T+10), which need D's notification delivery; the 480-minute allowance (M1-R12).
+- **Not yet:** reminders (T−15, T+10), which need D's notification delivery.
+
+## Allowance (EIE-75, M1-R12 proposal)
+
+A booking is accepted only if **every** 24-hour window holds at most **480 charged minutes** of the student's bookings, counting the new one. Windows are half-open, and there is no midnight reset: each charged minute counts for exactly 24 hours. The result depends on the booking's own time, not on when it is requested.
+
+| Booking | Charged |
+| --- | --- |
+| Upcoming or checked in | The whole booking |
+| Completed | Start to when it ended; an early checkout, or a restriction ending it, is rounded up to the minute |
+| No-show (also before the sweep records it) | Start to T+15 |
+| Cancelled by the student | Nothing before the start; after it, start to the cancellation, rounded up |
+| Cancelled by an M2 or M3 restriction | Nothing |
+
+- **Error:** `409 ALLOWANCE_EXCEEDED`, details `{window_starts_at, minutes_in_window, limit_minutes}`: the earliest 24-hour window with the highest total, in local time.
+- **Check order:** `BOOKING_BANNED` → validation → eligibility → `BOOKING_OVERLAP` → `ACTIVE_BOOKING_LIMIT` → `ALLOWANCE_EXCEEDED` → `SEAT_RESTRICTED` → `SEAT_UNAVAILABLE`.
+- **Concurrency:** checked under the per-student lock, so simultaneous requests can't exceed it together.
+- **Settings:** `M1_ALLOWANCE_MINUTES` (480) and `M1_ALLOWANCE_WINDOW_HOURS` (24).
+- **Open:** teacher exemptions (P-05) are undecided, so the allowance applies to everyone, as the two-active-booking limit does.
 
 ## Bans (EIE-73)
 
