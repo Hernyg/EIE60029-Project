@@ -8,7 +8,8 @@ let csrfToken = "";
 let offset = 0;
 let me = null;
 let rooms = new Map();
-let pending = null; // { body, key } kept only while a booking request has no answer yet
+let pending = null; // The last booking request with an uncertain outcome.
+let rebooking = null;
 
 const OUTLETS = { fixed: "Fixed outlet", power_track: "Power track", none: "No outlet" };
 const STATUSES = { upcoming: "Upcoming", checked_in: "Checked in", completed: "Completed", cancelled: "Cancelled", no_show: "No-show" };
@@ -213,22 +214,33 @@ function newKey() {
   return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function book(seat, slot, button) {
-  const body = JSON.stringify({ seat_id: seat.id, starts_at: slot.starts_at, ends_at: slot.ends_at });
+async function submitBooking(path, payload) {
+  const body = JSON.stringify(payload);
   // A retry after a lost response reuses the key, so M1 returns the original booking.
-  if (!pending || pending.body !== body) pending = { body, key: newKey() };
-  button.disabled = true;
-  showError("");
+  if (!pending || pending.path !== path || pending.body !== body) pending = { path, body, key: newKey() };
   try {
-    const booking = await api("/api/v1/reservations/bookings", {
+    const result = await api(path, {
       method: "POST", body, headers: { "Idempotency-Key": pending.key },
     });
     pending = null;
+    return result;
+  } catch (error) {
+    if (error.status >= 400 && error.status < 500) pending = null;
+    throw error;
+  }
+}
+
+async function book(seat, slot, button) {
+  button.disabled = true;
+  showError("");
+  try {
+    const booking = await submitBooking("/api/v1/reservations/bookings", {
+      seat_id: seat.id, starts_at: slot.starts_at, ends_at: slot.ends_at,
+    });
     offset = 0;
     showNotice(`Booked ${seatLabel(seat)} in ${roomName(booking.room_id)}, ${period(booking.starts_at, booking.ends_at)}. Booking ${booking.id}.`);
     await Promise.all([search(), loadBookings()]);
   } catch (error) {
-    if (error.status) pending = null;
     button.disabled = false;
     showError(error.message);
   }
@@ -376,6 +388,7 @@ async function loadBookings() {
       if (checkInOpen(booking)) action.append(checkInForm(booking));
       if (booking.status === "checked_in") action.append(checkoutButton(booking));
       if (cancellable(booking)) action.append(cancelButton(booking));
+      action.append(rebookButton(booking));
       $("bookings").append(row);
     }
     $("empty").hidden = data.items.length !== 0;
@@ -448,6 +461,93 @@ async function showRoomCodes() {
   }));
 }
 
+function rebookButton(booking) {
+  const button = document.createElement("button");
+  button.className = "secondary";
+  button.textContent = "Rebook";
+  button.setAttribute("aria-label", `Rebook ${booking.id}`);
+  button.addEventListener("click", () => {
+    rebooking = booking;
+    $("rebook-form").reset();
+    $("rebook-seat").textContent = `${booking.seat_id} · ${roomName(booking.room_id)}`;
+    $("rebook-error").hidden = true;
+    $("rebook-dialog").showModal();
+  });
+  return button;
+}
+
+$("rebook-cancel").addEventListener("click", () => $("rebook-dialog").close());
+$("rebook-dialog").addEventListener("cancel", (event) => {
+  if ($("rebook-submit").disabled) event.preventDefault();
+});
+$("rebook-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const submit = $("rebook-submit");
+  const close = $("rebook-cancel");
+  if (submit.disabled) return;
+  submit.disabled = close.disabled = true;
+  const errorMessage = $("rebook-error");
+  errorMessage.hidden = true;
+  try {
+    const start = new Date(`${$("rebook-start").value}${OFFSET}`);
+    const end = new Date(start.getTime() + Number($("rebook-duration").value) * 3600000);
+    const path = `/api/v1/reservations/bookings/${encodeURIComponent(rebooking.id)}/rebook`;
+    const booked = await submitBooking(path, { starts_at: start.toISOString(), ends_at: end.toISOString() });
+    $("rebook-dialog").close();
+    offset = 0;
+    $("status-filter").value = "";
+    showNotice(`Booked ${booked.seat_id} in ${roomName(booked.room_id)}, ${period(booked.starts_at, booked.ends_at)}. Booking ${booked.id}.`);
+    await loadBookings();
+    if (!$("results").hidden) await search();
+  } catch (error) {
+    errorMessage.textContent = error.message;
+    errorMessage.hidden = false;
+  } finally {
+    submit.disabled = close.disabled = false;
+  }
+});
+
+let operationsQuery = null;
+
+async function loadOperations(offset = 0) {
+  const query = operationsQuery;
+  const room = encodeURIComponent(query.room);
+  const params = new URLSearchParams({ ...query.period, limit: 50, offset });
+  $("operations-results").hidden = true;
+  try {
+    const data = await api(`/api/v1/reservations/operations/rooms/${room}/reservations?${params}`);
+    if (query !== operationsQuery) return;
+    $("operations-bookings").replaceChildren();
+    for (const reservation of data.items) {
+      const row = document.createElement("tr");
+      cell(row, reservation.seat_id);
+      cell(row, period(reservation.starts_at, reservation.ends_at));
+      cell(row, STATUSES[reservation.status] || reservation.status);
+      $("operations-bookings").append(row);
+    }
+    query.offset = offset;
+    $("operations-count").textContent = `${data.total} reservation${data.total === 1 ? "" : "s"}`;
+    $("operations-previous").disabled = offset === 0;
+    $("operations-next").disabled = offset + data.items.length >= data.total;
+    $("operations-results").hidden = false;
+  } catch (error) {
+    if (query === operationsQuery) showError(error.message);
+  }
+}
+
+$("operations-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const starts = new Date(at($("operations-day").value, 0));
+  operationsQuery = {
+    room: $("operations-room").value,
+    period: { starts_at: starts.toISOString(), ends_at: new Date(starts.getTime() + 86400000).toISOString() },
+  };
+  showError("");
+  loadOperations();
+});
+$("operations-previous").addEventListener("click", () => loadOperations(operationsQuery.offset - 50));
+$("operations-next").addEventListener("click", () => loadOperations(operationsQuery.offset + 50));
+
 // ---- start-up ----------------------------------------------------------------------------
 async function loadRooms() {
   const data = await api("/api/v1/rooms?limit=100");
@@ -477,13 +577,24 @@ async function start() {
     csrfToken = (await api("/api/v1/auth/csrf")).csrf_token;
     me = await api("/api/v1/auth/me");
     $("identity").textContent = me.identifier;
-    if (!me.roles.includes("student") && !me.roles.includes("teacher")) {
+    const canBook = me.roles.includes("student") || me.roles.includes("teacher");
+    const canOperate = me.permissions.includes("reservations.operations.read");
+    if (!canBook) {
       for (const section of document.querySelectorAll("main section")) section.hidden = true;
-      if (me.roles.includes("administrator")) await showRoomCodes();
-      else showNotice("Seat booking is available to students and teachers.");
+    }
+    const canShowCodes = me.roles.includes("administrator");
+    if (canShowCodes) await showRoomCodes();
+    if (!canBook && !canOperate) {
+      if (!canShowCodes) showNotice("Seat booking is available to students and teachers.");
       return;
     }
     await loadRooms();
+    if (canOperate) {
+      for (const room of rooms.values()) option($("operations-room"), room.id, room.name);
+      $("operations-day").value = parts(new Date()).day;
+      $("operations").hidden = false;
+    }
+    if (!canBook) return;
     fillDays();
     fillStarts();
     for (const id of ["room", "day", "duration", "outlet"]) $(id).disabled = false;

@@ -76,18 +76,9 @@ class Bookings:
         if room_id is not None and room_id not in rooms:
             raise Error(404, "ROOM_NOT_FOUND", "Room not found.")
         wanted = [room_id] if room_id else sorted(rooms)
+        seats = self.catalogue_seats(wanted, outlet_type)
         now = self.clock()
         with self.engine.connect() as conn:
-            seats = (
-                conn.execute(
-                    text("""SELECT * FROM m1.seats WHERE room_id = ANY(:rooms)
-                  AND (CAST(:outlet AS text) IS NULL OR outlet_type = :outlet)
-                  ORDER BY room_id, number"""),
-                    {"rooms": wanted, "outlet": outlet_type},
-                )
-                .mappings()
-                .all()
-            )
             taken = set(
                 conn.execute(
                     text(f"""SELECT seat_id FROM m1.bookings
@@ -113,7 +104,7 @@ class Bookings:
         for seat in seats:
             room = rooms[seat["room_id"]]
             reasons = list(blocked[seat["room_id"]])
-            if rules.opening_error(
+            if not seat["room_active"] or rules.opening_error(
                 starts_at, ends_at, room["opening_hours"], self.settings.time_zone
             ):
                 reasons.append({"source": "ROOM_CLOSED"})
@@ -131,12 +122,45 @@ class Bookings:
         rooms = self.rooms(user)
         if room_id not in rooms:
             raise Error(404, "ROOM_NOT_FOUND", "Room not found.")
+        return self.catalogue_seats([room_id])
+
+    def catalogue_seats(self, room_ids, outlet_type=None):
         with self.engine.connect() as conn:
-            rows = conn.execute(
-                text("SELECT * FROM m1.seats WHERE room_id = :room ORDER BY number"),
-                {"room": room_id},
-            ).mappings()
-            return [dict(row) for row in rows]
+            registered = {
+                tuple(row)
+                for row in conn.execute(
+                    text("SELECT id, room_id FROM m1.seats WHERE room_id = ANY(:rooms)"),
+                    {"rooms": room_ids},
+                )
+            }
+        if not registered:
+            return []
+        try:
+            seats = [
+                seat
+                for room_id in sorted({room for _, room in registered})
+                for seat in self.directory.room_seats(room_id)
+                if (seat["id"], room_id) in registered
+                and (outlet_type is None or seat["outlet_type"] == outlet_type)
+            ]
+        except (Forbidden, Unauthenticated, Unavailable):
+            raise Error(503, "SEAT_CATALOGUE_UNAVAILABLE", "Seat catalogue unavailable.") from None
+        return sorted(seats, key=lambda seat: (seat["room_id"], seat["number"]))
+
+    def current_seat(self, user, seat_id, room_id):
+        try:
+            seat = self.directory.seat_reference(user["authorization"], seat_id)
+        except Unauthenticated:
+            raise Error(401, "UNAUTHENTICATED", "A valid session is required.") from None
+        except Forbidden:
+            raise Error(403, "PERMISSION_DENIED", "You cannot view the seat catalogue.") from None
+        except Unavailable:
+            raise Error(503, "SEAT_CATALOGUE_UNAVAILABLE", "Seat catalogue unavailable.") from None
+        if seat is None or seat["room_id"] != room_id:
+            raise Error(404, "SEAT_NOT_FOUND", "Seat not found.")
+        if not seat["room_active"]:
+            raise Error(409, "ROOM_UNAVAILABLE", "This room is not open for booking.")
+        return seat
 
     # ---- create (M1-R02, M1-R03, M1-R12 check order) --------------------------------------
     @staticmethod
@@ -178,7 +202,9 @@ class Bookings:
         starts_at, ends_at = payload.starts_at, payload.ends_at
         with self.engine.connect() as conn:
             seat = (
-                conn.execute(text("SELECT * FROM m1.seats WHERE id = :id"), {"id": payload.seat_id})
+                conn.execute(
+                    text("SELECT id, room_id FROM m1.seats WHERE id = :id"), {"id": payload.seat_id}
+                )
                 .mappings()
                 .one_or_none()
             )
@@ -209,10 +235,11 @@ class Bookings:
                         return 200, original
                 self.check_user_limits(conn, user, starts_at, ends_at, now)
                 lock(conn, LOCK_ROOM, seat["room_id"])
+                current = self.current_seat(user, seat["id"], seat["room_id"])
                 # A seat freed by a no-show at T+15 is bookable before the sweep runs; record
                 # the no-show first so the seat-overlap constraint sees the booking as ended.
                 settle_no_shows(conn, seat["room_id"], now, self.grace())
-                self.check_seat(conn, seat, starts_at, ends_at, now)
+                self.check_seat(conn, current, starts_at, ends_at, now)
                 number = conn.execute(text("SELECT nextval('m1.booking_seq')")).scalar_one()
                 booking_id = f"bk-{number:04d}"
                 conn.execute(

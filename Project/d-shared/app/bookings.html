@@ -110,6 +110,52 @@
         </table>
       </div>
     </section>
+    <section id="operations" class="section-gap" aria-labelledby="operations-title" hidden>
+      <h2 id="operations-title">Reservation operations</h2>
+      <form id="operations-form" class="controls">
+        <div>
+          <label for="operations-room">Operations room</label>
+          <select id="operations-room" required></select>
+        </div>
+        <div>
+          <label for="operations-day">Date (Shanghai time)</label>
+          <input id="operations-day" type="date" required>
+        </div>
+        <button type="submit">View reservations</button>
+      </form>
+      <div id="operations-results" hidden>
+        <p id="operations-count" role="status"></p>
+        <div class="table-wrap">
+          <table>
+            <caption class="sr-only">Reservations in the selected room</caption>
+            <thead><tr><th>Seat</th><th>When</th><th>Status</th></tr></thead>
+            <tbody id="operations-bookings"></tbody>
+          </table>
+        </div>
+        <nav class="pagination" aria-label="Operations pages">
+          <button id="operations-previous" type="button" class="secondary" disabled>Previous</button>
+          <button id="operations-next" type="button" class="secondary" disabled>Next</button>
+        </nav>
+      </div>
+    </section>
+    <dialog id="rebook-dialog" aria-labelledby="rebook-title">
+      <form id="rebook-form">
+        <h2 id="rebook-title">Rebook seat</h2>
+        <p id="rebook-seat"></p>
+        <label for="rebook-start">New start (Shanghai time)</label>
+        <input id="rebook-start" type="datetime-local" step="900" required>
+        <label for="rebook-duration">Duration</label>
+        <select id="rebook-duration" required>
+          <option value="1">1 hour</option>
+          <option value="2">2 hours</option>
+          <option value="3">3 hours</option>
+          <option value="4">4 hours</option>
+        </select>
+        <p id="rebook-error" role="alert" hidden></p>
+        <button id="rebook-submit" type="submit">Rebook seat</button>
+        <button id="rebook-cancel" type="button" class="secondary">Close</button>
+      </form>
+    </dialog>
   </main>
   <footer>Campus Resource Service Platform</footer>
 </body>

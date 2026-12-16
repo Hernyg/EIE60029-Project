@@ -16,6 +16,8 @@ from app.attendance import Attendance
 from app.bookings import Bookings
 from app.clients import DirectoryClient
 from app.errors import Error
+from app.notifications import Notifications
+from app.operations import list_room_reservations
 from app.restrictions import SOURCES, Restrictions
 from app.schemas import (
     ERROR_RESPONSES,
@@ -24,7 +26,9 @@ from app.schemas import (
     BookingList,
     BookingRequest,
     CheckInRequest,
+    OperationsReservations,
     OutletType,
+    RebookingRequest,
     RestrictionRequest,
     RoomCode,
     Seat,
@@ -40,19 +44,21 @@ def create_app(settings=None, clock=None, http=None):
     """`http` lets tests route the real D client through a controllable transport."""
     settings = settings or Settings()
     clock = clock or (lambda: datetime.now(UTC))
+    owns_http = http is None
     http = http or httpx.Client(timeout=settings.http_timeout_seconds)
     engine = create_engine(
         settings.database_url, pool_pre_ping=True, connect_args={"connect_timeout": 3}
     )
-    directory = DirectoryClient(settings.d_base_url, http)
+    directory = DirectoryClient(settings.d_base_url, http, settings.d_service_token)
     bookings = Bookings(engine, settings, clock, directory)
     restrictions = Restrictions(engine, settings, clock)
     attendance = Attendance(engine, settings, clock, bookings)
+    notifications = Notifications(engine, settings, clock)
 
     @asynccontextmanager
     async def lifespan(app):
         stop = threading.Event()
-        worker = None
+        workers = []
         if settings.sweep_seconds:
 
             def loop():
@@ -67,14 +73,26 @@ def create_app(settings=None, clock=None, http=None):
                     if stop.wait(settings.sweep_seconds):
                         break
 
-            worker = threading.Thread(target=loop, name="m1-sweep", daemon=True)
+            workers.append(threading.Thread(target=loop, name="m1-sweep", daemon=True))
+        if settings.notification_poll_seconds:
+            workers.append(
+                threading.Thread(
+                    target=notifications.run,
+                    args=(stop, http),
+                    name="m1-notifications",
+                    daemon=True,
+                )
+            )
+        for worker in workers:
             worker.start()
         try:
             yield
         finally:
             stop.set()
-            if worker is not None:
+            for worker in workers:
                 worker.join()
+            if owns_http:
+                http.close()
             engine.dispose()
 
     app = FastAPI(
@@ -86,6 +104,7 @@ def create_app(settings=None, clock=None, http=None):
     )
     app.state.bookings, app.state.restrictions = bookings, restrictions
     app.state.attendance = attendance
+    app.state.notifications = notifications
 
     @app.exception_handler(Error)
     async def application_error(request, exc):
@@ -176,6 +195,27 @@ def create_app(settings=None, clock=None, http=None):
         return bookings.get(who, booking_id)
 
     @app.post(
+        "/api/v1/bookings/{booking_id}/rebook",
+        status_code=201,
+        response_model=Booking,
+        responses={**ERROR_RESPONSES, 200: {"model": Booking}},
+    )
+    def rebook(
+        booking_id: str,
+        payload: RebookingRequest,
+        who: User,
+        response: Response,
+        idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
+    ):
+        previous = bookings.get(who, booking_id)
+        request = BookingRequest(
+            seat_id=previous["seat_id"], starts_at=payload.starts_at, ends_at=payload.ends_at
+        )
+        status, booking = bookings.create(who, request, idempotency_key)
+        response.status_code = status
+        return booking
+
+    @app.post(
         "/api/v1/bookings/{booking_id}/cancel", response_model=Booking, responses=ERROR_RESPONSES
     )
     def cancel_booking(booking_id: str, who: User):
@@ -207,6 +247,21 @@ def create_app(settings=None, clock=None, http=None):
         if "administrator" not in who["roles"]:
             raise Error(403, "PERMISSION_DENIED", "Only administrators run the sweep.")
         return attendance.sweep()
+
+    @app.get(
+        "/api/v1/operations/rooms/{room_id}/reservations",
+        response_model=OperationsReservations,
+        responses=ERROR_RESPONSES,
+    )
+    def operations_reservations(
+        room_id: Annotated[str, Path(max_length=64)],
+        who: User,
+        starts_at: AwareDatetime,
+        ends_at: AwareDatetime,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+        offset: Annotated[int, Query(ge=0, le=100000)] = 0,
+    ):
+        return list_room_reservations(bookings, who, room_id, starts_at, ends_at, limit, offset)
 
     # ---- M2 / M3 restriction API (contract proposal sections 2.1-2.4) ----------------------
     @app.get("/api/v1/rooms/{room_id}/conflicts", responses=ERROR_RESPONSES)

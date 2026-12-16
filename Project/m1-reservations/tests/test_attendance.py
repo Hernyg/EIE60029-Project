@@ -3,6 +3,7 @@
 Times are local Asia/Shanghai on 3 November 2026 unless stated; the clock is controllable.
 """
 
+import json
 import time
 from datetime import datetime
 
@@ -222,17 +223,41 @@ def test_sweep_endpoint_is_for_administrators_only(client):
     assert response.status_code == 403 and error_code(response) == "PERMISSION_DENIED"
 
 
-def test_the_sweep_catches_up_as_soon_as_m1_starts(api, owner, settings, clock, d):
-    """After an outage, overdue no-shows are settled at start-up, not one interval later."""
+def test_startup_sweep_and_notification_worker_process_an_overdue_booking(
+    api, owner, settings, clock, d
+):
     booking = booked(api)
     clock.set(at(3, 13))  # M1 was down at 09:15
-    hourly = settings.model_copy(update={"sweep_seconds": 3600})
-    http = httpx.Client(transport=httpx.MockTransport(d.handle))
-    with TestClient(create_app(settings=hourly, clock=clock, http=http)):
-        deadline = time.monotonic() + 10
-        while status_of(owner, booking["id"]) != "no_show" and time.monotonic() < deadline:
+    configured = settings.model_copy(update={"sweep_seconds": 3600, "notification_poll_seconds": 1})
+
+    def handle(request):
+        if request.url.path != "/api/v1/internal/notifications":
+            return d.handle(request)
+        event = json.loads(request.content)
+        assert event["template"] == "booking_no_show"
+        assert event["subject_id"] == booking["id"]
+        return httpx.Response(
+            201, json={"source": "m1", "event_id": event["event_id"], "state": "queued"}
+        )
+
+    def delivered():
+        with owner.connect() as connection:
+            return connection.execute(
+                text("""SELECT delivered_at FROM m1.notification_outbox
+                        WHERE booking_id = :booking AND kind = 'booking_no_show'"""),
+                {"booking": booking["id"]},
+            ).scalar_one_or_none()
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handle)) as http,
+        TestClient(create_app(settings=configured, clock=clock, http=http)),
+    ):
+        deadline = time.monotonic() + 8
+        while delivered() is None and time.monotonic() < deadline:
             time.sleep(0.05)
+
     assert status_of(owner, booking["id"]) == "no_show"
+    assert delivered() == clock()
 
 
 def test_attendance_never_changes_a_classroom_hold(api, client, clock):
