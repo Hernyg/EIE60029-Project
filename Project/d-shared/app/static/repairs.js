@@ -24,6 +24,7 @@ let me = null;
 let offset = 0;
 let selectedId = null;
 let conflictToken = null;
+let classroomConflictToken = null;
 let actionBusy = false;
 let selectionVersion = 0;
 let rooms = new Map();
@@ -247,6 +248,9 @@ async function showTicket(id) {
 function resetConflicts() {
   $("classroom-warning").hidden = true;
   $("classroom-reservations").replaceChildren();
+  $("classroom-confirmation").hidden = true;
+  $("confirm-classroom-cancellations").checked = false;
+  classroomConflictToken = null;
   conflictToken = null;
   $("conflict-warning").hidden = true;
   $("conflict-bookings").replaceChildren();
@@ -271,14 +275,22 @@ async function act(action, payload) {
     await loadTickets();
     await showTicket(ticket.id);
   } catch (error) {
-    if (action === "start" && error.code === "CLASSROOM_COORDINATION_REQUIRED" && selectedId === ticketId) {
+    if (action === "start" && selectedId === ticketId && [
+      "CLASSROOM_COORDINATION_REQUIRED", "CLASSROOM_CONFIRMATION_REQUIRED",
+    ].includes(error.code)) {
       resetConflicts();
-      $("classroom-guidance").textContent = error.details?.room_protected
-        ? "Repair has not started. Room protection remains active while these classroom bookings are resolved."
-        : "Repair has not started and no bookings were cancelled. Resolve these classroom bookings first.";
-      for (const reservation of error.details?.classroom_reservations || []) {
+      classroomConflictToken = error.details?.classroom_conflict_token || null;
+      $("classroom-confirmation").hidden = !classroomConflictToken;
+      $("classroom-manual-guidance").hidden = Boolean(classroomConflictToken);
+      $("classroom-guidance").textContent = classroomConflictToken
+        ? "Confirm the listed classroom cancellations to continue. The room is protected and the repair has not started."
+        : error.details?.room_protected
+          ? "Repair has not started. Room protection remains active while these classroom bookings are resolved."
+          : "Repair has not started and no bookings were cancelled. Resolve these classroom bookings first.";
+      const applications = error.details?.classroom_applications || error.details?.classroom_reservations || [];
+      for (const reservation of applications) {
         const item = document.createElement("li");
-        item.textContent = `${reservation.source_record_id} · ${formatTime(reservation.starts_at)} – ${formatTime(reservation.ends_at)}`;
+        item.textContent = `${reservation.application_id || reservation.source_record_id} · ${formatTime(reservation.starts_at)} – ${formatTime(reservation.ends_at)}`;
         $("classroom-reservations").append(item);
       }
       $("classroom-warning").hidden = false;
@@ -293,7 +305,16 @@ async function act(action, payload) {
       }
       $("conflict-warning").hidden = false;
     }
-    showError(error.message);
+    if (error.code === "CLASSROOM_CONFLICTS_CHANGED" && selectedId === ticketId) {
+      resetConflicts();
+    }
+    if (error.code === "CLASSROOM_CANCELLATION_PENDING" && selectedId === ticketId) {
+      resetConflicts();
+      const reference = error.details?.operation_id;
+      showError(reference ? `${error.message} Operation ID ${reference}.` : error.message);
+    } else {
+      showError(error.message);
+    }
   } finally {
     actionBusy = false;
     buttons.forEach((button) => { button.disabled = false; });
@@ -306,11 +327,17 @@ $("start-form").addEventListener("submit", (event) => {
     showError("Confirm cancellation of the listed bookings, or leave the repair unstarted.");
     return;
   }
+  if (classroomConflictToken && !$("confirm-classroom-cancellations").checked) {
+    showError("Confirm the listed classroom cancellations, or leave the repair unstarted.");
+    return;
+  }
   act("start", {
     expected_completion: `${$("expected-completion").value}:00+08:00`,
     occupant_decision: $("occupant-decision").value,
     confirm_cancellations: Boolean(conflictToken && $("confirm-cancellations").checked),
     conflict_token: conflictToken,
+    confirm_classroom_cancellations: Boolean(classroomConflictToken && $("confirm-classroom-cancellations").checked),
+    classroom_conflict_token: classroomConflictToken,
   });
 });
 for (const id of ["expected-completion", "occupant-decision"]) $(id).addEventListener("input", resetConflicts);

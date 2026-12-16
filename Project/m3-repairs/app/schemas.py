@@ -28,6 +28,8 @@ class StartRequest(Strict):
     occupant_decision: Literal["leave", "remain"] = "leave"
     confirm_cancellations: bool = False
     conflict_token: str | None = Field(default=None, max_length=256)
+    confirm_classroom_cancellations: bool = False
+    classroom_conflict_token: str | None = Field(default=None, max_length=256)
 
 
 class CompleteRequest(Strict):

@@ -1,0 +1,172 @@
+name: Campus delivery
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Production operation (rollback preserves the database)
+        required: true
+        type: choice
+        options: [deploy, rollback]
+      release_tag:
+        description: Reviewed release tag, such as v0.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      sha: ${{ steps.revision.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select revision
+        id: revision
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]]
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]
+            sha=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")
+            git merge-base --is-ancestor "$sha" origin/main
+            git checkout --detach "$sha"
+          fi
+          printf 'sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.18'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.7'
+      - name: Build four applications and migrate a fresh database
+        working-directory: Project
+        env:
+          D_NOTIFICATION_CAPTURE: 'true'
+          D_LOGIN_LIMIT: '200'
+          D_IP_LOGIN_LIMIT: '1000'
+          M2_M1_REPAIR_CANCEL_SUPPORTED: 'true'
+          M3_M2_BASE_URL: 'http://m2:8003'
+        run: |
+          python d-shared/scripts/init_local.py
+          docker compose -p campus-ci -f compose.yaml -f deploy/compose.m2.yaml build d m1 m2 m3
+          docker compose -p campus-ci -f compose.yaml -f deploy/compose.m2.yaml up --no-build --wait --wait-timeout 120 d m1 m2 m3
+      - name: Check module behavior and public contracts
+        working-directory: Project
+        run: |
+          set -a
+          source .env
+          set +a
+          # Module fixtures reset their synthetic tables. Verify the live HTTP flow
+          # separately with the more restricted runtime database role below.
+          export M2_TEST_DATABASE_URL="postgresql+psycopg://m2_owner:$M2_OWNER_PASSWORD@127.0.0.1:55432/campus_m2"
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/campus-playwright"
+          export TEST_D_NOTIFICATION_CAPTURE_ORIGIN=http://127.0.0.1:8000
+          (cd d-shared && uv sync --locked && uv run --locked playwright install --with-deps chromium)
+          for module in d-shared m1-reservations m2-classrooms m3-repairs; do
+            (
+              cd "$module"
+              # Unit tests build their own settings; keep the stack's runtime M2_ secrets out.
+              if [ "$module" = m2-classrooms ]; then
+                unset $(compgen -e | grep '^M2_' | grep -vx M2_TEST_DATABASE_URL)
+              fi
+              uv sync --locked
+              uv run --locked ruff check .
+              uv run --locked ruff format --check .
+              uv run --locked pytest -q
+            )
+          done
+          (cd d-shared && uv run --locked python -m scripts.export_contract --check)
+          (cd m3-repairs && uv run --locked python -m scripts.export_contract --check)
+          (cd d-shared && uv run --locked ruff check ../tests)
+          (cd d-shared && uv run --locked ruff format --check ../tests)
+          (cd d-shared && M3_TEST_CLASSROOM_COORDINATION=1 uv run --locked pytest -q ../tests)
+          (cd m2-classrooms && node --test tests/*.test.mjs)
+      - name: Check M2 write-back with its runtime database role
+        working-directory: Project
+        run: |
+          set -a
+          source .env
+          set +a
+          # M2 fixtures truncate synthetic tables. The deployed process retains the runtime role.
+          export M2_TEST_DATABASE_URL="postgresql+psycopg://m2_owner:$M2_OWNER_PASSWORD@127.0.0.1:55432/campus_m2"
+          export M2_TEST_D_URL=http://127.0.0.1:8000
+          export M2_TEST_M1_URL=http://127.0.0.1:8001
+          export M2_TEST_D_SEED_PASSWORD="$D_SEED_PASSWORD"
+          export M2_TEST_M1_TOKEN="$M2_M1_SERVICE_TOKEN"
+          export M2_TEST_M3_TOKEN="$M3_M1_SERVICE_TOKEN"
+          cd m2-classrooms
+          uv run --locked pytest -q tests/test_live_services.py
+      - name: Stop and remove the disposable database
+        if: always()
+        working-directory: Project
+        run: |
+          if [[ -f .env ]]; then
+            docker compose -p campus-ci -f compose.yaml -f deploy/compose.m2.yaml down --volumes
+          fi
+
+  deploy-test:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CAMPUS_TEST_ENABLED == 'true'
+    needs: verify
+    runs-on: [self-hosted, linux, campus-test]
+    environment: test
+    concurrency:
+      group: campus-test
+      cancel-in-progress: false
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+      - name: Deploy the verified revision
+        run: bash Project/deploy/campus-release.sh test deploy "$GITHUB_SHA"
+
+  check-production-approval:
+    if: github.event_name == 'workflow_dispatch'
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a production reviewer rule
+        env:
+          GH_TOKEN: ${{ secrets.CAMPUS_ENV_CONFIG_TOKEN }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/production" \
+            | jq --exit-status 'any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length) > 0)'
+
+  deploy-production:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [verify, check-production-approval]
+    runs-on: [self-hosted, linux, campus-production]
+    environment: production
+    concurrency:
+      group: campus-production
+      cancel-in-progress: false
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          path: release
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: controller
+      - name: Apply the approved operation
+        env:
+          OPERATION: ${{ inputs.operation }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          CAMPUS_PUBLIC_ORIGIN: ${{ vars.CAMPUS_PUBLIC_ORIGIN }}
+        working-directory: release
+        run: bash ../controller/Project/deploy/campus-release.sh production "$OPERATION" "$RELEASE_TAG"

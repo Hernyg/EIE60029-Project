@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import re
@@ -21,6 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.catalogue import register_catalogue_routes
 from app.errors import Error
+from app.notification_delivery import NotificationDispatcher, smtp_configuration
 from app.roles import register_role_routes
 from app.schemas import (
     ERROR_RESPONSES,
@@ -34,8 +36,16 @@ from app.schemas import (
 )
 from app.settings import Settings
 from app.shared_events import register_shared_event_routes
+from app.working_calendar import WorkingCalendar, read_calendar
 
 ASSETS = Path(__file__).parent / "static"
+CLASSROOM_SOURCES = {
+    "classroom-applications.js": ("app", "text/javascript"),
+    "room-picker.js": ("app", "text/javascript"),
+    "approver-dashboard.js": ("app", "text/javascript"),
+    "classroom-applications.css": ("preview", "text/css"),
+    "approver-dashboard.css": ("preview", "text/css"),
+}
 SESSION_COOKIE = "campus_session"
 CSRF_COOKIE = "campus_csrf"
 APPROVAL_ERRORS = {**ERROR_RESPONSES, 404: {"model": ErrorResult}}
@@ -63,16 +73,30 @@ def create_app(settings=None, clock=None):
     clock = clock or (lambda: datetime.now(UTC))
     if len(settings.csrf_secret) < 32:
         raise ValueError("Configure D_CSRF_SECRET with at least 32 random characters")
+    approval_calendar = read_calendar(settings.working_calendar_file)
+    if settings.working_calendar_required and approval_calendar is None:
+        raise ValueError("Configure a valid approval working calendar")
     engine = create_engine(
         settings.database_url, pool_pre_ping=True, connect_args={"connect_timeout": 3}
     )
+    smtp = smtp_configuration(settings.smtp_config_file)
     hasher = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
     dummy_hash = hasher.hash(secrets.token_urlsafe(32))
 
     @asynccontextmanager
     async def lifespan(app):
-        yield
-        engine.dispose()
+        stop_delivery = asyncio.Event()
+        delivery = None
+        if smtp is not None:
+            dispatcher = NotificationDispatcher(engine, smtp, clock)
+            delivery = asyncio.create_task(dispatcher.run(stop_delivery))
+        try:
+            yield
+        finally:
+            stop_delivery.set()
+            if delivery is not None:
+                await delivery
+            engine.dispose()
 
     app = FastAPI(
         title="Campus D shared service",
@@ -467,6 +491,16 @@ def create_app(settings=None, clock=None):
     register_catalogue_routes(app, database, authenticate, service_scope, csrf_guard, audit)
     register_role_routes(app, database, authenticate, csrf_guard, audit)
 
+    @app.get(
+        "/api/v1/approval-calendar",
+        response_model=WorkingCalendar,
+        responses=ERROR_RESPONSES,
+    )
+    def working_calendar(service=service_scope("classroom.approval_policy.read")):
+        if approval_calendar is None:
+            raise Error(503, "WORKING_CALENDAR_UNAVAILABLE", "Working calendar is unavailable.")
+        return approval_calendar
+
     def active_classroom(connection, room_id):
         row = connection.execute(
             text("""SELECT id, campus_id, approval_stage_count, approval_policy_revision
@@ -738,6 +772,27 @@ def create_app(settings=None, clock=None):
 
     # EIE-69: M2 classroom applications. Explicit allowlist of the routes the teacher page and
     # approver dashboard use; M2's service-only repair-coordination routes are not relayed.
+    @app.get("/classrooms", include_in_schema=False)
+    def classrooms_page(request: Request, connection=Depends(database)):
+        return module_page(request, connection, "classrooms.html")
+
+    @app.get("/classrooms/approvals", include_in_schema=False)
+    def classroom_approvals_page(request: Request, connection=Depends(database)):
+        return module_page(request, connection, "classroom-approvals.html")
+
+    @app.get("/classrooms/assets/{name}", include_in_schema=False)
+    def classroom_assets(name: str):
+        asset = CLASSROOM_SOURCES.get(name)
+        if asset is None:
+            raise Error(404, "ASSET_NOT_FOUND", "Classroom asset not found.")
+        folder, media_type = asset
+        packaged = ASSETS.parents[1] / "classroom-ui" / name
+        source = ASSETS.parents[2] / "m2-classrooms" / folder / name
+        path = packaged if packaged.is_file() else source
+        if not path.is_file():
+            raise Error(404, "ASSET_NOT_FOUND", "Classroom asset not found.")
+        return FileResponse(path, media_type=media_type)
+
     @app.get("/api/v1/classrooms/applications", include_in_schema=False)
     @app.post("/api/v1/classrooms/applications", include_in_schema=False)
     @app.get("/api/v1/classrooms/applications/{application_id}", include_in_schema=False)
@@ -801,6 +856,7 @@ def create_app(settings=None, clock=None):
                 ]
             rooms = "/api/v1/rooms/{room_id}"
             schema["paths"][rooms + "/approval-policy"]["get"]["security"] = [{"ServiceToken": []}]
+            schema["paths"]["/api/v1/approval-calendar"]["get"]["security"] = [{"ServiceToken": []}]
             schema["paths"][rooms + "/approval-authority"]["get"]["security"] = [
                 {"ServiceToken": [], "BearerSession": []}
             ]

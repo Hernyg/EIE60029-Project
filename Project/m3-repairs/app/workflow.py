@@ -8,9 +8,11 @@ configurable, pending affected-owner review. M1-dependent transitions await M1 c
 
 import json
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 from sqlalchemy import text
 
+from app.classroom_client import ClassroomRejected
 from app.clients import (
     AvailabilityRejected,
     ConflictsChanged,
@@ -45,9 +47,10 @@ def capabilities(user):
 
 
 class Repairs:
-    def __init__(self, engine, settings, clock, directory, availability):
+    def __init__(self, engine, settings, clock, directory, availability, classroom=None):
         self.engine, self.settings, self.clock = engine, settings, clock
         self.directory, self.availability = directory, availability
+        self.classroom = classroom
 
     # ---- identity -------------------------------------------------------------------------
     def authenticate(self, authorization):
@@ -172,16 +175,19 @@ class Repairs:
         )
 
     def update(self, conn, ticket_id, **fields):
-        assignments = ", ".join(f"{name}=:{name}" for name in fields)
+        json_columns = {"cancelled_bookings", "classroom_cancellation"}
+        assignments = ", ".join(
+            f"{name}=CAST(:{name} AS jsonb)" if name in json_columns else f"{name}=:{name}"
+            for name in fields
+        )
         values = {
-            name: json.dumps(value) if name == "cancelled_bookings" else value
+            name: json.dumps(value) if name in json_columns and value is not None else value
             for name, value in fields.items()
         }
-        sql = assignments.replace(
-            "cancelled_bookings=:cancelled_bookings",
-            "cancelled_bookings=CAST(:cancelled_bookings AS jsonb)",
+        conn.execute(
+            text(f"UPDATE m3.tickets SET {assignments} WHERE id=:id"),
+            {**values, "id": ticket_id},
         )
-        conn.execute(text(f"UPDATE m3.tickets SET {sql} WHERE id=:id"), {**values, "id": ticket_id})
 
     def insert_ticket(self, conn, requester_id, payload, linked=None, description=None):
         number = conn.execute(text("SELECT nextval('m3.ticket_seq')")).scalar_one()
@@ -370,17 +376,7 @@ class Repairs:
         now = self.clock()
         with self.engine.connect() as conn:
             ticket = self.load(conn, ticket_id, user, caps, lock=True)
-            if "work" not in caps or ticket["technician_id"] != user["id"]:
-                self.deny(
-                    conn,
-                    ticket,
-                    user,
-                    "M3-W-T04",
-                    "NOT_ASSIGNED_TECHNICIAN",
-                    "Only the assigned technician may start this repair.",
-                )
-            if ticket["status"] != "assigned":
-                self.invalid(conn, ticket, user, "M3-W-T04")
+            self.require_assigned_technician(conn, ticket, user, caps)
             if payload.expected_completion <= now:
                 raise Error(422, "VALIDATION_ERROR", "Expected completion must be in the future.")
             if ticket["severity"] == "safety_hazard" and payload.occupant_decision == "remain":
@@ -396,6 +392,8 @@ class Repairs:
             except (Unavailable, AvailabilityRejected) as exc:
                 self.start_failed(conn, ticket, user, exc)
             adopted = bool(existing) and existing.get("status") == "active"
+            if ticket["classroom_cancellation"] and not adopted:
+                self.start_failed(conn, ticket, user, Unavailable("Repair protection is missing"))
             if adopted:
                 if (
                     existing.get("room_id") != ticket["room_id"]
@@ -425,6 +423,16 @@ class Repairs:
                 current = self.availability.preview(ticket["room_id"], now, user["id"])
             except (Unavailable, AvailabilityRejected) as exc:
                 self.start_failed(conn, ticket, user, exc)
+            if (
+                ticket["classroom_cancellation"]
+                or self.classroom is not None
+                and any(r.get("source_module") == "M2_APPROVAL" for r in current.restrictions)
+            ):
+                self.coordinate_classrooms(conn, ticket, user, caps, payload, now)
+                try:
+                    current = self.availability.preview(ticket["room_id"], now, user["id"])
+                except (Unavailable, AvailabilityRejected) as exc:
+                    self.start_failed(conn, ticket, user, exc)
             self.require_classroom_coordination(conn, ticket, user, current, protected=True)
             confirmed_by = user["id"] if cancelled else None
             self.update(
@@ -456,13 +464,27 @@ class Repairs:
             conn.commit()
             return self.fetch(conn, ticket_id)
 
+    def require_assigned_technician(self, conn, ticket, user, caps):
+        if "work" not in caps or ticket["technician_id"] != user["id"]:
+            self.deny(
+                conn,
+                ticket,
+                user,
+                "M3-W-T04",
+                "NOT_ASSIGNED_TECHNICIAN",
+                "Only the assigned technician may start this repair.",
+            )
+        if ticket["status"] != "assigned":
+            self.invalid(conn, ticket, user, "M3-W-T04")
+
     def restrict_room(self, conn, ticket, user, payload, now):
         """Warn about conflicts, require explicit confirmation, then ask M1 to restrict the room."""
         try:
             conflicts = self.availability.preview(ticket["room_id"], now, user["id"])
         except (Unavailable, AvailabilityRejected) as exc:
             self.start_failed(conn, ticket, user, exc)
-        self.require_classroom_coordination(conn, ticket, user, conflicts, protected=False)
+        if self.classroom is None:
+            self.require_classroom_coordination(conn, ticket, user, conflicts, protected=False)
         if conflicts.bookings and not (
             payload.confirm_cancellations and payload.conflict_token == conflicts.token
         ):
@@ -518,6 +540,128 @@ class Repairs:
                 "or cancel the repair ticket."
             )
         raise Error(409, "CLASSROOM_COORDINATION_REQUIRED", message, details)
+
+    @staticmethod
+    def classroom_pending(operation):
+        return Error(
+            409,
+            "CLASSROOM_CANCELLATION_PENDING",
+            "M2 has not confirmed the cancellation. Repair protection remains active. "
+            "Retry repair start to check the same operation. Contact the classroom service owner "
+            "with the operation ID if it remains unresolved.",
+            {"operation_id": operation["id"], "room_protected": True},
+        )
+
+    def recover_classroom_result(self, conn, ticket, operation, *, user=None):
+        if operation["confirmed"]:
+            return
+        if self.classroom is None:
+            raise self.classroom_pending(operation)
+        try:
+            result = self.classroom.status(operation["id"], operation["command"])
+        except ClassroomRejected as exc:
+            if (
+                exc.code != "OPERATION_NOT_FOUND"
+                or exc.status != 404
+                or user is None
+                or user["id"] != operation["technician_id"]
+            ):
+                raise self.classroom_pending(operation) from None
+            # Replaying the same confirmed payload uses the same durable key. M2 serializes
+            # it with any late first POST. Never replay with a different technician's session.
+            return self.send_classroom_cancellation(conn, ticket, operation, user)
+        except Unavailable:
+            raise self.classroom_pending(operation) from None
+        self.record_classroom_result(conn, ticket, operation, result)
+
+    def send_classroom_cancellation(self, conn, ticket, operation, user, *, first_attempt=False):
+        try:
+            result = self.classroom.cancel(
+                operation["id"], operation["command"], user["authorization"]
+            )
+        except ClassroomRejected as exc:
+            if first_attempt and exc.status == 409 and exc.code == "CONFLICTS_CHANGED":
+                # M2 explicitly rejected the first command before recording its intent.
+                # After an ambiguous response, only a matching durable result can settle it.
+                self.update(conn, ticket["id"], classroom_cancellation=None)
+                conn.commit()
+                raise Error(
+                    409,
+                    "CLASSROOM_CONFLICTS_CHANGED",
+                    "The classroom applications changed. Retry to review and confirm the new list.",
+                ) from None
+            raise self.classroom_pending(operation) from None
+        except Unavailable:
+            raise self.classroom_pending(operation) from None
+        self.record_classroom_result(conn, ticket, operation, result)
+
+    def record_classroom_result(self, conn, ticket, operation, result):
+        if result.status != "confirmed":
+            raise self.classroom_pending(operation)
+        self.update(conn, ticket["id"], classroom_cancellation={**operation, "confirmed": True})
+
+    def coordinate_classrooms(self, conn, ticket, user, caps, payload, starts_at):
+        operation = ticket["classroom_cancellation"]
+        if operation:
+            return self.recover_classroom_result(conn, ticket, operation, user=user)
+        try:
+            snapshot = self.classroom.preview(
+                ticket["id"], ticket["room_id"], starts_at, user["authorization"]
+            )
+        except (ClassroomRejected, Unavailable):
+            raise Error(
+                503,
+                "CLASSROOM_COORDINATION_UNAVAILABLE",
+                "The classroom conflicts could not be verified. Repair protection remains active.",
+            ) from None
+        if not snapshot.items:
+            raise Error(
+                503,
+                "CLASSROOM_COORDINATION_UNAVAILABLE",
+                "M2 could not reconcile the classroom conflicts. Repair protection remains active.",
+            )
+        if not (
+            payload.confirm_classroom_cancellations
+            and payload.classroom_conflict_token == snapshot.conflict_token
+        ):
+            raise Error(
+                409,
+                "CLASSROOM_CONFIRMATION_REQUIRED",
+                "Review and confirm these classroom cancellations. The room is protected "
+                "and the repair has not started.",
+                {
+                    "classroom_applications": [
+                        item.model_dump(mode="json") for item in snapshot.items
+                    ],
+                    "classroom_conflict_token": snapshot.conflict_token,
+                    "room_protected": True,
+                },
+            )
+        operation = {
+            "id": uuid4().hex,
+            "technician_id": user["id"],
+            "confirmed": False,
+            "command": {
+                "ticket_id": ticket["id"],
+                "room_id": ticket["room_id"],
+                "starts_at": starts_at.isoformat(),
+                "ends_at": None,
+                "m3_restriction_id": ticket["id"],
+                "applications": [
+                    item.model_dump(include={"application_id", "approval_attempt_id", "version"})
+                    for item in snapshot.items
+                ],
+                "conflict_token": snapshot.conflict_token,
+                "reason": f"Confirmed repair {ticket['id']}",
+            },
+        }
+        self.update(conn, ticket["id"], classroom_cancellation=operation)
+        conn.commit()
+        # Commit the confirmed scope before the remote call. An intervening abort observes
+        # the durable operation and holds protection until M2 confirms its outcome.
+        ticket = self.load(conn, ticket["id"], user, caps, lock=True)
+        self.require_assigned_technician(conn, ticket, user, caps)
+        self.send_classroom_cancellation(conn, ticket, operation, user, first_attempt=True)
 
     def start_failed(self, conn, ticket, user, exc):
         self.event(
@@ -764,6 +908,9 @@ class Repairs:
                     "You cannot cancel this ticket.",
                 )
             if status in ("assigned", "in_repair"):
+                operation = ticket["classroom_cancellation"]
+                if operation:
+                    self.recover_classroom_result(conn, ticket, operation)
                 try:
                     self.availability.release(ticket_id, "M3_CANCELLED", user["id"])
                 except (Unavailable, AvailabilityRejected) as exc:

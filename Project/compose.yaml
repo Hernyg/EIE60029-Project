@@ -17,7 +17,10 @@ services:
       timeout: 3s
       retries: 30
   migrate:
-    build: ./d-shared
+    build:
+      context: ./d-shared
+      additional_contexts:
+        classroom_assets: ./m2-classrooms
     image: campus-local-d:${CAMPUS_IMAGE_TAG:-latest}
     environment:
       D_DATABASE_URL: postgresql+psycopg://d_owner:${D_OWNER_PASSWORD}@db:5432/campus
@@ -27,7 +30,10 @@ services:
       db: {condition: service_healthy}
     command: ["sh", "-c", "uv run --no-sync alembic upgrade head && uv run --no-sync python -m seeds.demo"]
   d:
-    build: ./d-shared
+    build:
+      context: ./d-shared
+      additional_contexts:
+        classroom_assets: ./m2-classrooms
     image: campus-local-d:${CAMPUS_IMAGE_TAG:-latest}
     environment:
       D_DATABASE_URL: postgresql+psycopg://d_app:${D_APP_PASSWORD}@db:5432/campus
