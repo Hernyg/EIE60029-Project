@@ -137,10 +137,13 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     needs: verify
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
     steps:
       - name: Require a production reviewer rule
         env:
-          GH_TOKEN: ${{ secrets.CAMPUS_ENV_CONFIG_TOKEN }}
+          # The repository token can read environment rules once the repository is public.
+          GH_TOKEN: ${{ secrets.CAMPUS_ENV_CONFIG_TOKEN || github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/environments/production" \
             | jq --exit-status 'any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length) > 0)'
