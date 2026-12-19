@@ -6,7 +6,6 @@ operation=$2
 release_ref=$3
 [[ $environment == test || $environment == production ]]
 [[ $operation == deploy || $operation == rollback ]]
-[[ $environment == production || $operation == deploy ]]
 [[ -n $release_ref ]]
 : "${CAMPUS_DEPLOY_ROOT:?Set the host-managed deployment directory}"
 [[ $CAMPUS_DEPLOY_ROOT == /* && $CAMPUS_DEPLOY_ROOT != / ]]
