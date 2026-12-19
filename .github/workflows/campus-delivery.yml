@@ -154,7 +154,8 @@ jobs:
     runs-on: [self-hosted, linux, campus-production]
     environment: production
     concurrency:
-      group: campus-production
+      # Single public site: approved releases and rollbacks act on the same stack as main deploys.
+      group: campus-test
       cancel-in-progress: false
     timeout-minutes: 20
     steps:
@@ -172,4 +173,4 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
           CAMPUS_PUBLIC_ORIGIN: ${{ vars.CAMPUS_PUBLIC_ORIGIN }}
         working-directory: release
-        run: bash ../controller/Project/deploy/campus-release.sh production "$OPERATION" "$RELEASE_TAG"
+        run: bash ../controller/Project/deploy/campus-release.sh test "$OPERATION" "$RELEASE_TAG"
