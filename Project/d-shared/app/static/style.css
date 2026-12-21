@@ -126,3 +126,37 @@ td .secondary + .secondary, td form + .secondary { margin-left: 6px; }
 #operations-form input { margin: 0; padding: 10px; }
 @media (max-width: 800px) { .search-card { grid-template-columns: 1fr 1fr; } .search-card .wide, .search-card button { grid-column: 1 / -1; } .list-heading { flex-wrap: wrap; } }
 @media (min-width: 801px) and (max-width: 1100px) { .search-card { grid-template-columns: repeat(3, 1fr); } .search-card .wide { grid-column: span 2; } }
+
+/* Seat bookings refinement (EIE-76): layout for the new parts, using the shared EIE-77 look */
+.bookings-page #account a[aria-current="page"] { background: var(--soft); color: var(--brand); }
+.bookings-page .messages { position: sticky; top: 84px; z-index: 9; }
+.bookings-page #notice, .bookings-page #error { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.bookings-page .dismiss { background: transparent; color: inherit; border: 0; box-shadow: none; padding: 0 4px; font-size: 13px; text-decoration: underline; }
+.bookings-page .dismiss:hover:not(:disabled) { background: transparent; transform: none; filter: none; box-shadow: none; }
+.bookings-page .allowance { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px 22px; margin-top: 24px; font-size: 14px; color: var(--muted); }
+.bookings-page .allowance strong { color: var(--ink); margin-right: 8px; }
+.bookings-page .meter { display: flex; height: 8px; margin-top: 12px; background: var(--soft); border-radius: 999px; overflow: hidden; }
+.bookings-page #meter-used { background: var(--brand); }
+.bookings-page #meter-upcoming { background: var(--accent); }
+.bookings-page .search-card { margin-top: 16px; }
+.bookings-page td.actions { text-align: right; white-space: nowrap; }
+.bookings-page td.booking-id { color: var(--muted); font-size: 13px; }
+.bookings-page .current-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 18px; }
+.bookings-page .booking-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 22px 24px; }
+.bookings-page .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.bookings-page .card-head h3 { margin: 0; font-size: 17px; font-weight: 700; }
+.bookings-page .card-when { margin: 6px 0 14px; font-size: 15px; }
+.bookings-page .card-step { margin: 0 0 6px; padding: 10px 12px; background: var(--soft); border-radius: 12px; font-size: 14px; color: var(--muted); }
+.bookings-page .booking-card small { color: var(--muted); font-size: 12px; }
+.bookings-page .card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.bookings-page .card-actions .check-in { margin: 0; }
+.bookings-page td .secondary + .secondary, .bookings-page td form + .secondary { margin-left: 0; }
+.bookings-page .empty-note { background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius); padding: 20px; color: var(--muted); margin: 0; }
+.bookings-page dialog { width: min(30rem, calc(100% - 2rem)); padding: 28px; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); color: inherit; }
+.bookings-page dialog::backdrop { background: rgb(15 36 27 / .45); }
+.bookings-page dialog h2 { font-size: 22px; margin-bottom: 18px; }
+.bookings-page #confirm-details { margin-bottom: 16px; }
+.bookings-page #confirm-note { font-size: 14px; line-height: 1.6; color: var(--muted); background: var(--soft); border-radius: 12px; padding: 12px 14px; margin: 0 0 20px; }
+.bookings-page .dialog-actions { display: flex; gap: 10px; }
+.bookings-page #rebook-dialog .dialog-actions { margin-top: 4px; }
+@media (max-width: 800px) { .bookings-page .current-list { grid-template-columns: 1fr; } }

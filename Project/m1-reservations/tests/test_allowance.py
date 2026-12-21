@@ -278,3 +278,38 @@ def test_the_allowance_is_checked_before_the_seat(api, client, clock, a4):
     book(api, at(3, 16), at(3, 17), who="student2")  # SEAT is taken
     response = api.book("student", SEAT, at(3, 16), at(3, 17), 409)
     assert error_code(response) == "ALLOWANCE_EXCEEDED"
+
+
+# ---- what a student sees of their allowance (EIE-76, P-13) --------------------------------
+
+
+def allowance(client, who="student"):
+    response = client.get("/api/v1/me/standing", headers=user(who))
+    assert response.status_code == 200, response.text
+    return response.json()["allowance"]
+
+
+def test_standing_shows_time_used_and_time_booked_ahead(api, client, clock, a3):
+    clock.set(at(3, 9))  # checked in 08:00-12:00, and 13:00-17:00 booked
+    assert allowance(client) == {
+        "used_minutes": 60,
+        "upcoming_minutes": 180 + 240,
+        "limit_minutes": 480,
+        "window_hours": 24,
+    }
+    clock.set(at(3, 10))
+    checkout(client, a3)  # the unused 10:00-12:00 is returned
+    assert allowance(client)["used_minutes"] == 120
+    assert allowance(client)["upcoming_minutes"] == 240
+
+
+def test_standing_counts_only_the_last_24_hours(client, clock, a4):
+    clock.set(at(4, 9))  # 08:00-16:00 yesterday was used; 09:00-16:00 is within 24 hours
+    assert allowance(client)["used_minutes"] == 420
+    assert allowance(client)["upcoming_minutes"] == 0
+    clock.set(at(4, 16))
+    assert allowance(client)["used_minutes"] == 0
+
+
+def test_standing_shows_only_the_students_own_allowance(client, a4):
+    assert allowance(client, "student2")["used_minutes"] == 0

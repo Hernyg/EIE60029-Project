@@ -87,7 +87,11 @@ Each no-show is one violation mark. When a mark is recorded, M1 counts the stude
 - **Notification:** a `booking_ban` notification is queued with the reason, the mark count and the end date.
 - **Duplicates:** each ban is tied to the mark that triggered it, so sweeps that are retried, restarted or run concurrently can't add a ban or restart one.
 - **Enforcement:** `POST /bookings` returns `403 BOOKING_BANNED` (details: `ends_at`, `level`) **before any other rule**, as in the M1-R12 check order. An idempotent retry of a booking made before the ban still returns that booking. Existing bookings are kept.
-- **`GET /me/standing`** (student session): `{violations_in_window, ban}`, where `ban` is `null` or `{starts_at, ends_at, level, marks_in_window}`. This is P-13: students see their own marks and bans.
+- **`GET /me/standing`** (student session): `{violations_in_window, ban, allowance}`, where `ban` is `null` or `{starts_at, ends_at, level, marks_in_window}`. This is P-13: students see their own marks and bans.
+  - `allowance` (EIE-76) is `{used_minutes, upcoming_minutes, limit_minutes, window_hours}`.
+    - `used_minutes`: charged time in the last 24 hours.
+    - `upcoming_minutes`: charged time from now on.
+  - Both use the M1-R12 charging rules. They are for display: the booking check stays authoritative.
 - **Settings:** `M1_BAN_WINDOW_DAYS` (30) and `M1_BAN_DAYS_BY_MARKS` (`{"3":7,"6":14,"9":30}`).
 - **Assumptions pending review:** repeating 30-day bans past 9 marks; bans never overlap in practice, because a banned student can't book and holds at most 2 bookings made before the ban.
 

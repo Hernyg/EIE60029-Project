@@ -133,7 +133,8 @@ def test_bookings_made_before_a_ban_are_kept(api, client, clock):
 def test_other_students_are_not_affected(api, client, clock):
     for hour in (9, 11, 13):
         no_show(api, client, clock, at(3, hour))
-    assert standing(client, "student2") == {"violations_in_window": 0, "ban": None}
+    other = standing(client, "student2")
+    assert (other["violations_in_window"], other["ban"]) == (0, None)
     assert try_booking(api, clock, who="student2").status_code == 201
 
 

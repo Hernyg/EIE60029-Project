@@ -11,6 +11,8 @@ let rooms = new Map();
 let pending = null; // The last booking request with an uncertain outcome.
 let rebooking = null;
 let banned = false; // set from M1 standing; M1 still enforces the ban
+let allowance = null; // from M1 standing (EIE-76); M1 still enforces the allowance
+const seatNumbers = new Map(); // seat id -> number, from search results or D's seat reference
 
 const OUTLETS = { fixed: "Fixed outlet", power_track: "Power track", none: "No outlet" };
 const STATUSES = { upcoming: "Upcoming", checked_in: "Checked in", completed: "Completed", cancelled: "Cancelled", no_show: "No-show" };
@@ -46,16 +48,27 @@ const MESSAGES = {
   RESERVATIONS_UNAVAILABLE: "The booking service is temporarily unavailable. Please try again shortly.",
 };
 
+// ---- messages ----------------------------------------------------------------------------
+// Messages stay at the top of the window while scrolling, so the result of an action further
+// down the page is always visible. A confirmation fades after a while; an error stays.
+let noticeTimer = null;
+
 function showError(message) {
-  $("error").textContent = message;
+  $("error-text").textContent = message;
   $("error").hidden = !message;
   if (message) $("notice").hidden = true;
 }
 
 function showNotice(message) {
-  $("notice").textContent = message;
+  $("notice-text").textContent = message;
   $("notice").hidden = !message;
   if (message) $("error").hidden = true;
+  clearTimeout(noticeTimer);
+  if (message) noticeTimer = setTimeout(() => { $("notice").hidden = true; }, 12000);
+}
+
+for (const button of document.querySelectorAll("[data-dismiss]")) {
+  button.addEventListener("click", () => { $(button.dataset.dismiss).hidden = true; });
 }
 
 async function api(path, options = {}) {
@@ -73,6 +86,11 @@ async function api(path, options = {}) {
     const error = new Error(MESSAGES[code] || data.error?.message || "Unable to complete the request. Please try again.");
     error.status = response.status;
     error.code = code;
+    error.details = data.error?.details;
+    if (code === "ALLOWANCE_EXCEEDED" && error.details?.window_starts_at) {
+      const from = error.details.window_starts_at;
+      error.message = `This booking would make ${duration(error.details.minutes_in_window)} of seat time in the 24 hours from ${dayLabel(parts(new Date(from)).day)}, ${clock(from)}. The limit is ${duration(error.details.limit_minutes)}. Choose a shorter or later time.`;
+    }
     throw error;
   }
   return response.status === 204 ? null : response.json();
@@ -105,6 +123,20 @@ function period(starts, ends) {
   return `${dayLabel(parts(new Date(starts)).day)}, ${clock(starts)}–${clock(ends)}`;
 }
 
+// A time of day, with the date only when it is not today.
+function moment(ms) {
+  const date = new Date(ms);
+  const day = parts(date).day;
+  return day === parts(new Date()).day ? clock(date) : `${dayLabel(day)}, ${clock(date)}`;
+}
+
+function duration(total) {
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h === 0) return `${m} min`;
+  return m === 0 ? `${h} h` : `${h} h ${m} min`;
+}
+
 function hhmm(minute) {
   return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
 }
@@ -116,6 +148,64 @@ function at(day, minute) {
 function minutes(text) {
   const [h, m] = text.split(":").map(Number);
   return h * 60 + m;
+}
+
+function lengthMinutes(starts, ends) {
+  return Math.round((new Date(ends).getTime() - new Date(starts).getTime()) / 60000);
+}
+
+// ---- names -------------------------------------------------------------------------------
+function roomName(id) {
+  return rooms.get(id)?.name || id;
+}
+
+function seatName(id) {
+  return seatNumbers.has(id) ? `Seat ${seatNumbers.get(id)}` : id;
+}
+
+async function learnSeats(ids) {
+  const unknown = [...new Set(ids)].filter((id) => !seatNumbers.has(id));
+  await Promise.all(unknown.map(async (id) => {
+    try {
+      seatNumbers.set(id, (await api(`/api/v1/seats/${encodeURIComponent(id)}`)).number);
+    } catch (error) {
+      if (error.status === 401) throw error; // otherwise the seat id is shown instead
+    }
+  }));
+}
+
+// ---- confirmation dialog -----------------------------------------------------------------
+// Resolves true only when the confirm button is pressed; Escape and "Back" resolve false.
+function confirmAction({ title, rows, note, confirm, back = "Back", danger = false }) {
+  const dialog = $("confirm-dialog");
+  $("confirm-title").textContent = title;
+  const list = $("confirm-details");
+  list.replaceChildren();
+  for (const [term, value] of rows) {
+    const dt = document.createElement("dt");
+    dt.textContent = term;
+    const dd = document.createElement("dd");
+    dd.textContent = value;
+    list.append(dt, dd);
+  }
+  $("confirm-note").textContent = note || "";
+  $("confirm-note").hidden = !note;
+  $("confirm-ok").textContent = confirm;
+  $("confirm-ok").className = danger ? "danger" : "";
+  $("confirm-back").textContent = back;
+  dialog.returnValue = "";
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), { once: true });
+    dialog.showModal();
+    (danger ? $("confirm-back") : $("confirm-ok")).focus();
+  });
+}
+
+function bookingRows(booking) {
+  return [
+    ["Seat", `${seatName(booking.seat_id)} · ${roomName(booking.room_id)}`],
+    ["When", `${period(booking.starts_at, booking.ends_at)} (${duration(lengthMinutes(booking.starts_at, booking.ends_at))})`],
+  ];
 }
 
 // ---- search form -------------------------------------------------------------------------
@@ -166,10 +256,6 @@ function selection() {
   return { room: $("room").value, starts_at: at(day, start), ends_at: ends.toISOString().replace(".000Z", "Z") };
 }
 
-function seatLabel(seat) {
-  return `Seat ${seat.number}`;
-}
-
 async function search() {
   const chosen = selection();
   const params = new URLSearchParams({ room_id: chosen.room, starts_at: chosen.starts_at, ends_at: chosen.ends_at });
@@ -180,20 +266,22 @@ async function search() {
     const data = await api(`/api/v1/reservations/availability?${params}`);
     $("seats").replaceChildren();
     for (const seat of data.seats) {
+      seatNumbers.set(seat.id, seat.number);
       const row = document.createElement("tr");
-      const name = cell(row, seatLabel(seat));
+      const name = cell(row, seatName(seat.id));
       const id = document.createElement("small");
       id.textContent = seat.id;
       name.append(id);
       cell(row, OUTLETS[seat.outlet_type] || seat.outlet_type);
       const state = cell(row, "");
       const reasons = [...new Set(seat.reasons.map((r) => REASONS[r.source] || r.source))];
-      state.append(badge(seat.reservable ? "Available" : reasons.join(" · "), seat.reservable ? "ok" : "off"));
+      state.append(tag(seat.reservable ? "Available" : reasons.join(" · "), seat.reservable ? "ok" : "off"));
       const action = cell(row, "");
+      action.className = "actions";
       if (seat.reservable) {
         const button = document.createElement("button");
         button.textContent = "Book";
-        button.setAttribute("aria-label", `Book ${seatLabel(seat)}`);
+        button.setAttribute("aria-label", `Book ${seatName(seat.id)}`);
         button.addEventListener("click", () => book(seat, data, button));
         action.append(button);
       }
@@ -233,7 +321,27 @@ async function submitBooking(path, payload) {
   }
 }
 
+function checkInNote(starts) {
+  const t = new Date(starts).getTime();
+  return `Check in with the code shown in the room between ${moment(t - CHECK_IN_OPENS_MS)} and ${clock(t + NO_SHOW_MS)}, or the seat is released and a no-show is recorded.`;
+}
+
+function allowanceNote(length) {
+  if (!allowance) return "";
+  const after = allowance.used_minutes + allowance.upcoming_minutes + length;
+  return ` It uses ${duration(length)} of seat time; with your other bookings that makes ${duration(after)} (limit ${duration(allowance.limit_minutes)} in any ${allowance.window_hours} hours).`;
+}
+
 async function book(seat, slot, button) {
+  const preview = { seat_id: seat.id, room_id: $("room").value, starts_at: slot.starts_at, ends_at: slot.ends_at };
+  const outlet = OUTLETS[seat.outlet_type] || seat.outlet_type;
+  const confirmed = await confirmAction({
+    title: "Confirm booking",
+    rows: [...bookingRows(preview), ["Power outlet", outlet]],
+    note: checkInNote(slot.starts_at) + allowanceNote(lengthMinutes(slot.starts_at, slot.ends_at)),
+    confirm: "Confirm booking",
+  });
+  if (!confirmed) return;
   button.disabled = true;
   showError("");
   try {
@@ -241,15 +349,15 @@ async function book(seat, slot, button) {
       seat_id: seat.id, starts_at: slot.starts_at, ends_at: slot.ends_at,
     });
     offset = 0;
-    showNotice(`Booked ${seatLabel(seat)} in ${roomName(booking.room_id)}, ${period(booking.starts_at, booking.ends_at)}. Booking ${booking.id}.`);
-    await Promise.all([search(), loadBookings()]);
+    showNotice(`Booked ${seatName(booking.seat_id)} in ${roomName(booking.room_id)}, ${period(booking.starts_at, booking.ends_at)}. Booking ${booking.id}. Check-in opens at ${moment(new Date(booking.starts_at).getTime() - CHECK_IN_OPENS_MS)}.`);
+    await refreshAll();
   } catch (error) {
     button.disabled = false;
     showError(error.message);
   }
 }
 
-// ---- my bookings -------------------------------------------------------------------------
+// ---- shared rendering ----------------------------------------------------------------------
 function cell(row, value) {
   const td = document.createElement("td");
   td.textContent = value;
@@ -257,15 +365,11 @@ function cell(row, value) {
   return td;
 }
 
-function badge(text, tone) {
+function tag(text, tone) {
   const span = document.createElement("span");
   span.className = `badge ${tone}`;
   span.textContent = text;
   return span;
-}
-
-function roomName(id) {
-  return rooms.get(id)?.name || id;
 }
 
 function cancelNote(booking) {
@@ -287,7 +391,7 @@ const NO_SHOW_MS = 15 * 60000; // M1_NO_SHOW_AFTER_MINUTES; M1 still enforces it
 function displayStatus(booking) {
   const now = Date.now();
   if (booking.status === "upcoming" && new Date(booking.ends_at).getTime() <= now) return ["Ended", "muted"];
-  if (booking.status === "upcoming" && new Date(booking.starts_at).getTime() <= now) return ["In progress", "ok"];
+  if (booking.status === "upcoming" && new Date(booking.starts_at).getTime() <= now) return ["Starting", "ok"];
   return [STATUSES[booking.status] || booking.status, TONES[booking.status] || "muted"];
 }
 
@@ -299,6 +403,56 @@ function checkInOpen(booking) {
   const starts = new Date(booking.starts_at).getTime();
   const now = Date.now();
   return booking.status === "upcoming" && now >= starts - CHECK_IN_OPENS_MS && now < starts + NO_SHOW_MS;
+}
+
+// What happens next for a current booking.
+function nextStep(booking) {
+  const starts = new Date(booking.starts_at).getTime();
+  const now = Date.now();
+  if (booking.status === "checked_in") {
+    return `Checked in at ${clock(booking.checked_in_at)} · ends at ${clock(booking.ends_at)}. Check out early to return the unused time.`;
+  }
+  if (now < starts - CHECK_IN_OPENS_MS) return `Check-in opens at ${moment(starts - CHECK_IN_OPENS_MS)}.`;
+  if (now < starts + NO_SHOW_MS) return `Check in by ${clock(starts + NO_SHOW_MS)} with the code shown in the room.`;
+  return "Not checked in in time; the seat is being released.";
+}
+
+// ---- current bookings (upcoming and checked in) -----------------------------------------------
+async function loadCurrent() {
+  const [upcoming, checkedIn] = await Promise.all(["upcoming", "checked_in"].map((status) =>
+    api(`/api/v1/reservations/bookings?${new URLSearchParams({ status, limit: 10, offset: 0 })}`)));
+  const items = [...checkedIn.items, ...upcoming.items]
+    .sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
+  await learnSeats(items.map((b) => b.seat_id));
+  $("current").replaceChildren(...items.map(currentCard));
+  $("no-current").hidden = items.length !== 0;
+}
+
+function currentCard(booking) {
+  const card = document.createElement("article");
+  card.className = "booking-card";
+  const head = document.createElement("div");
+  head.className = "card-head";
+  const title = document.createElement("h3");
+  title.textContent = `${seatName(booking.seat_id)} · ${roomName(booking.room_id)}`;
+  const [label, tone] = displayStatus(booking);
+  head.append(title, tag(label, tone));
+  const when = document.createElement("p");
+  when.className = "card-when";
+  when.textContent = period(booking.starts_at, booking.ends_at);
+  const step = document.createElement("p");
+  step.className = "card-step";
+  step.textContent = nextStep(booking);
+  const meta = document.createElement("small");
+  meta.textContent = `Booking ${booking.id}`;
+  const actions = document.createElement("div");
+  actions.className = "card-actions";
+  if (checkInOpen(booking)) actions.append(checkInForm(booking));
+  if (booking.status === "checked_in") actions.append(checkoutButton(booking));
+  if (cancellable(booking)) actions.append(cancelButton(booking));
+  card.append(head, when, step, meta);
+  if (actions.childElementCount) card.append(actions);
+  return card;
 }
 
 function checkInForm(booking) {
@@ -323,10 +477,11 @@ function checkInForm(booking) {
       await api(`/api/v1/reservations/bookings/${encodeURIComponent(booking.id)}/check-in`, {
         method: "POST", body: JSON.stringify({ code: input.value.trim() }),
       });
-      showNotice(`Checked in to ${booking.seat_id}. Enjoy your study session.`);
-      await loadBookings();
+      showNotice(`Checked in to ${seatName(booking.seat_id)} in ${roomName(booking.room_id)} until ${clock(booking.ends_at)}. Enjoy your study session.`);
+      await refreshAll();
     } catch (error) {
       button.disabled = false;
+      input.select();
       showError(error.message);
     }
   });
@@ -338,20 +493,21 @@ function checkoutButton(booking) {
   button.className = "secondary";
   button.textContent = "Check out";
   button.setAttribute("aria-label", `Check out of booking ${booking.id}`);
-  let armed = false;
   button.addEventListener("click", async () => {
-    if (!armed) {
-      armed = true;
-      button.textContent = "Confirm check-out";
-      return;
-    }
+    const confirmed = await confirmAction({
+      title: "Check out now?",
+      rows: bookingRows(booking),
+      note: `The seat is released for others straight away. The unused time until ${clock(booking.ends_at)} is returned to your allowance.`,
+      confirm: "Check out",
+      back: "Stay checked in",
+    });
+    if (!confirmed) return;
     button.disabled = true;
     showError("");
     try {
       await api(`/api/v1/reservations/bookings/${encodeURIComponent(booking.id)}/checkout`, { method: "POST", body: "{}" });
-      showNotice(`Checked out of ${booking.seat_id}. The seat is free for others.`);
-      await loadBookings();
-      if (!$("results").hidden) await search();
+      showNotice(`Checked out of ${seatName(booking.seat_id)} in ${roomName(booking.room_id)}. The seat is free for others.`);
+      await refreshAll();
     } catch (error) {
       button.disabled = false;
       showError(error.message);
@@ -360,6 +516,39 @@ function checkoutButton(booking) {
   return button;
 }
 
+function cancelButton(booking) {
+  const button = document.createElement("button");
+  button.className = "secondary";
+  button.textContent = "Cancel";
+  button.setAttribute("aria-label", `Cancel booking ${booking.id}`);
+  button.addEventListener("click", async () => {
+    const started = Date.now() >= new Date(booking.starts_at).getTime();
+    const confirmed = await confirmAction({
+      title: "Cancel this booking?",
+      rows: bookingRows(booking),
+      note: started
+        ? `It started at ${clock(booking.starts_at)}, so the time until now counts towards your allowance. Cancelling records no no-show.`
+        : "Nothing counts towards your allowance, and the seat becomes free for others.",
+      confirm: "Cancel booking",
+      back: "Keep booking",
+      danger: true,
+    });
+    if (!confirmed) return;
+    button.disabled = true;
+    showError("");
+    try {
+      await api(`/api/v1/reservations/bookings/${encodeURIComponent(booking.id)}/cancel`, { method: "POST", body: "{}" });
+      showNotice(`Cancelled ${seatName(booking.seat_id)} in ${roomName(booking.room_id)}, ${period(booking.starts_at, booking.ends_at)}. Booking ${booking.id}.`);
+      await refreshAll();
+    } catch (error) {
+      button.disabled = false;
+      showError(error.message);
+    }
+  });
+  return button;
+}
+
+// ---- booking history -------------------------------------------------------------------------
 async function loadBookings() {
   $("loading").hidden = false;
   $("refresh").disabled = true;
@@ -369,28 +558,27 @@ async function loadBookings() {
   if ($("status-filter").value) params.set("status", $("status-filter").value);
   try {
     const data = await api(`/api/v1/reservations/bookings?${params}`);
+    await learnSeats(data.items.map((b) => b.seat_id));
     $("bookings").replaceChildren();
     for (const booking of data.items) {
       const row = document.createElement("tr");
-      cell(row, booking.id);
-      const seat = cell(row, booking.seat_id);
+      const seat = cell(row, seatName(booking.seat_id));
       const room = document.createElement("small");
       room.textContent = roomName(booking.room_id);
       seat.append(room);
       cell(row, period(booking.starts_at, booking.ends_at));
       const status = cell(row, "");
       const [label, tone] = displayStatus(booking);
-      status.append(badge(label, tone));
+      status.append(tag(label, tone));
       const note = cancelNote(booking);
       if (note) {
         const small = document.createElement("small");
         small.textContent = note;
         status.append(small);
       }
+      cell(row, booking.id).className = "booking-id";
       const action = cell(row, "");
-      if (checkInOpen(booking)) action.append(checkInForm(booking));
-      if (booking.status === "checked_in") action.append(checkoutButton(booking));
-      if (cancellable(booking)) action.append(cancelButton(booking));
+      action.className = "actions";
       action.append(rebookButton(booking));
       $("bookings").append(row);
     }
@@ -407,38 +595,11 @@ async function loadBookings() {
   }
 }
 
-function cancelButton(booking) {
-  const button = document.createElement("button");
-  button.className = "secondary";
-  button.textContent = "Cancel";
-  button.setAttribute("aria-label", `Cancel booking ${booking.id}`);
-  let armed = false;
-  button.addEventListener("click", async () => {
-    if (!armed) {
-      armed = true;
-      button.textContent = "Confirm cancel";
-      button.classList.add("danger");
-      return;
-    }
-    button.disabled = true;
-    showError("");
-    try {
-      await api(`/api/v1/reservations/bookings/${encodeURIComponent(booking.id)}/cancel`, { method: "POST", body: "{}" });
-      showNotice(`Cancelled booking ${booking.id}.`);
-      await loadBookings();
-      if (!$("results").hidden) await search();
-    } catch (error) {
-      button.disabled = false;
-      showError(error.message);
-    }
-  });
-  return button;
-}
-
-// ---- no-show standing and bans (EIE-73, M1-R11, P-13) ------------------------------------
+// ---- no-show standing, bans (EIE-73, M1-R11) and allowance (EIE-76, M1-R12), P-13 ----------
 async function loadStanding() {
   const data = await api("/api/v1/reservations/me/standing");
   const box = $("standing");
+  banned = Boolean(data.ban);
   if (data.ban) {
     const ends = new Date(data.ban.ends_at);
     box.textContent = `You can't make new bookings until ${dayLabel(parts(ends).day)}, ${clock(ends)}, because of ${data.ban.marks_in_window} no-shows in 30 days. Your existing bookings are kept.`;
@@ -450,6 +611,22 @@ async function loadStanding() {
     box.className = "standing warning";
   }
   box.hidden = !data.ban && data.violations_in_window === 0;
+  allowance = data.allowance || null;
+  if (allowance) {
+    const { used_minutes: used, upcoming_minutes: ahead, limit_minutes: cap, window_hours: hours } = allowance;
+    $("allowance-text").textContent = `${duration(used)} used in the last ${hours} hours · ${duration(ahead)} booked ahead · limit ${duration(cap)} in any ${hours} hours`;
+    $("meter-used").style.width = `${Math.min(100, (used / cap) * 100)}%`;
+    $("meter-upcoming").style.width = `${Math.min(100 - Math.min(100, (used / cap) * 100), (ahead / cap) * 100)}%`;
+    $("allowance").hidden = false;
+  }
+}
+
+async function refreshAll() {
+  const work = [loadCurrent(), loadBookings(), loadStanding()];
+  if (!$("results").hidden) work.push(search());
+  const results = await Promise.allSettled(work);
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed && failed.reason?.status !== 401) showError(failed.reason.message);
 }
 
 // ---- administrators: today's room codes for the room displays (P-07 proposal) --------------
@@ -489,7 +666,7 @@ function rebookButton(booking) {
   button.addEventListener("click", () => {
     rebooking = booking;
     $("rebook-form").reset();
-    $("rebook-seat").textContent = `${booking.seat_id} · ${roomName(booking.room_id)}`;
+    $("rebook-seat").textContent = `${seatName(booking.seat_id)} (${booking.seat_id}) · ${roomName(booking.room_id)}`;
     $("rebook-error").hidden = true;
     $("rebook-dialog").showModal();
   });
@@ -516,9 +693,8 @@ $("rebook-form").addEventListener("submit", async (event) => {
     $("rebook-dialog").close();
     offset = 0;
     $("status-filter").value = "";
-    showNotice(`Booked ${booked.seat_id} in ${roomName(booked.room_id)}, ${period(booked.starts_at, booked.ends_at)}. Booking ${booked.id}.`);
-    await loadBookings();
-    if (!$("results").hidden) await search();
+    showNotice(`Booked ${seatName(booked.seat_id)} in ${roomName(booked.room_id)}, ${period(booked.starts_at, booked.ends_at)}. Booking ${booked.id}.`);
+    await refreshAll();
   } catch (error) {
     errorMessage.textContent = error.message;
     errorMessage.hidden = false;
@@ -537,10 +713,14 @@ async function loadOperations(offset = 0) {
   try {
     const data = await api(`/api/v1/reservations/operations/rooms/${room}/reservations?${params}`);
     if (query !== operationsQuery) return;
+    await learnSeats(data.items.map((r) => r.seat_id));
     $("operations-bookings").replaceChildren();
     for (const reservation of data.items) {
       const row = document.createElement("tr");
-      cell(row, reservation.seat_id);
+      const seat = cell(row, seatName(reservation.seat_id));
+      const id = document.createElement("small");
+      id.textContent = reservation.seat_id;
+      seat.append(id);
       cell(row, period(reservation.starts_at, reservation.ends_at));
       cell(row, STATUSES[reservation.status] || reservation.status);
       $("operations-bookings").append(row);
@@ -583,7 +763,7 @@ $("search-form").addEventListener("submit", (event) => { event.preventDefault();
 for (const id of ["room", "day"]) $(id).addEventListener("change", () => { fillStarts(); $("results").hidden = true; });
 for (const id of ["start", "duration", "outlet"]) $(id).addEventListener("change", () => { $("results").hidden = true; });
 $("status-filter").addEventListener("change", () => { offset = 0; loadBookings(); });
-$("refresh").addEventListener("click", loadBookings);
+$("refresh").addEventListener("click", refreshAll);
 $("previous").addEventListener("click", () => { offset = Math.max(0, offset - limit); loadBookings(); });
 $("next").addEventListener("click", () => { offset += limit; loadBookings(); });
 $("logout").addEventListener("click", async () => {
@@ -618,7 +798,13 @@ async function start() {
     fillDays();
     fillStarts();
     for (const id of ["room", "day", "duration", "outlet"]) $(id).disabled = false;
-    await Promise.all([loadBookings(), loadStanding()]);
+    await Promise.all([loadCurrent(), loadBookings(), loadStanding()]);
+    // Keep the next step current: the check-in field appears when check-in opens.
+    setInterval(() => {
+      if (!$("confirm-dialog").open && !document.activeElement?.closest?.(".check-in")) {
+        loadCurrent().catch(() => {});
+      }
+    }, 30000);
   } catch (error) {
     if (error.status !== 401) showError(error.message);
   }

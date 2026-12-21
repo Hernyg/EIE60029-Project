@@ -7,19 +7,25 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/bookings.js" defer></script>
 </head>
-<body>
+<body class="bookings-page">
   <header class="topbar">
     <a class="brand" href="/">Campus<span>Resource platform</span></a>
-    <div id="account"><a href="/">Rooms</a><a href="/repairs">Repairs</a><span id="identity"></span><button id="logout" class="secondary">Log out</button></div>
+    <div id="account"><a href="/">Rooms</a><a href="/bookings" aria-current="page">Seat bookings</a><a href="/repairs">Repairs</a><span id="identity"></span><button id="logout" class="secondary">Log out</button></div>
   </header>
   <main>
-    <div id="error" role="alert" hidden></div>
-    <div id="notice" role="status" hidden></div>
+    <div class="messages">
+      <div id="error" role="alert" hidden><span id="error-text"></span><button type="button" class="dismiss" data-dismiss="error" aria-label="Dismiss message">Close</button></div>
+      <div id="notice" role="status" hidden><span id="notice-text"></span><button type="button" class="dismiss" data-dismiss="notice" aria-label="Dismiss message">Close</button></div>
+    </div>
     <div id="standing" class="standing" role="status" hidden></div>
     <section aria-labelledby="search-title">
       <p class="eyebrow">Reserve a seat</p>
       <h1 id="search-title">Book a study seat</h1>
       <p class="description">Choose a room and time, then pick a free seat. Bookings start on the quarter hour, last 1–4 whole hours and can be made up to 72 hours ahead. You can hold up to 2 active bookings. All times are Shanghai time.</p>
+      <div id="allowance" class="allowance" hidden>
+        <div class="allowance-text"><strong>Seat time</strong> <span id="allowance-text"></span></div>
+        <div class="meter" aria-hidden="true"><span id="meter-used"></span><span id="meter-upcoming"></span></div>
+      </div>
       <form id="search-form" class="search-card">
         <div class="field wide">
           <label for="room">Room</label>
@@ -65,9 +71,14 @@
         <p id="no-seats" hidden>No seats match this search.</p>
       </div>
     </section>
-    <section class="section-gap" aria-labelledby="mine-title">
+    <section class="section-gap" aria-labelledby="current-title">
       <p class="eyebrow">Your reservations</p>
-      <h2 id="mine-title">My bookings</h2>
+      <h2 id="current-title">Current bookings</h2>
+      <div id="current" class="current-list"></div>
+      <p id="no-current" class="empty-note" hidden>You have no upcoming bookings. Find a free seat above.</p>
+    </section>
+    <section class="section-gap" aria-labelledby="mine-title">
+      <h2 id="mine-title">Booking history</h2>
       <div class="list-heading">
         <span id="count" aria-live="polite"></span>
         <div class="controls">
@@ -87,11 +98,11 @@
       <div class="table-wrap">
         <table>
           <caption class="sr-only">Your seat bookings</caption>
-          <thead><tr><th>Booking</th><th>Seat</th><th>When</th><th>Status</th><th><span class="sr-only">Action</span></th></tr></thead>
+          <thead><tr><th>Seat</th><th>When</th><th>Status</th><th>Booking</th><th><span class="sr-only">Action</span></th></tr></thead>
           <tbody id="bookings"></tbody>
         </table>
       </div>
-      <p id="empty" hidden>You have no bookings yet.</p>
+      <p id="empty" class="empty-note" hidden>You have no bookings yet.</p>
       <nav class="pagination" aria-label="Booking pages">
         <button id="previous" class="secondary" disabled>Previous</button>
         <span id="page-number"></span>
@@ -139,6 +150,17 @@
         </nav>
       </div>
     </section>
+    <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+      <form method="dialog">
+        <h2 id="confirm-title"></h2>
+        <dl id="confirm-details"></dl>
+        <p id="confirm-note" hidden></p>
+        <div class="dialog-actions">
+          <button id="confirm-ok" value="confirm"></button>
+          <button id="confirm-back" value="back" class="secondary"></button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="rebook-dialog" aria-labelledby="rebook-title">
       <form id="rebook-form">
         <h2 id="rebook-title">Rebook seat</h2>
@@ -153,8 +175,10 @@
           <option value="4">4 hours</option>
         </select>
         <p id="rebook-error" role="alert" hidden></p>
-        <button id="rebook-submit" type="submit">Rebook seat</button>
-        <button id="rebook-cancel" type="button" class="secondary">Close</button>
+        <div class="dialog-actions">
+          <button id="rebook-submit" type="submit">Rebook seat</button>
+          <button id="rebook-cancel" type="button" class="secondary">Close</button>
+        </div>
       </form>
     </dialog>
   </main>

@@ -6,6 +6,7 @@ Check order follows M1-R12 in Notes/requirements/m1-seat-booking.md; checks not 
 
 import hashlib
 import json
+import math
 from datetime import UTC, timedelta
 from zoneinfo import ZoneInfo
 
@@ -332,6 +333,35 @@ class Bookings:
                     "limit_minutes": limit,
                 },
             )
+
+    def allowance(self, user):
+        """EIE-76 (P-13): the student's charged time in the last 24 hours and from now on,
+        by the same charging rules as check_allowance. For display only."""
+        now = self.clock()
+        span = timedelta(hours=self.settings.allowance_window_hours)
+        with self.engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    text("""SELECT status, starts_at, ends_at, ended_at, cancelled_at, cancel_reason
+                      FROM m1.bookings WHERE user_id = :user AND ends_at > :since"""),
+                    {"user": user["id"], "since": now - span},
+                )
+                .mappings()
+                .all()
+            )
+        used = upcoming = timedelta()
+        for row in rows:
+            charged = rules.charged_interval(row, now, self.grace())
+            if charged:
+                starts, ends = charged
+                used += max(min(ends, now) - max(starts, now - span), timedelta())
+                upcoming += max(ends - max(starts, now), timedelta())
+        return {
+            "used_minutes": math.ceil(used.total_seconds() / 60),
+            "upcoming_minutes": math.ceil(upcoming.total_seconds() / 60),
+            "limit_minutes": self.settings.allowance_minutes,
+            "window_hours": self.settings.allowance_window_hours,
+        }
 
     def check_seat(self, conn, seat, starts_at, ends_at, now):
         restrictions = overlapping_restrictions(conn, seat["room_id"], starts_at, ends_at)
