@@ -177,15 +177,32 @@ def test_lost_classroom_cancellation_holds_protection_until_confirmed(flow, m1, 
         assert len(commands) == 1 and m1.active(ticket)
         flow.start(ticket, 409)
         assert commands[0] == commands[1]
+        reassigned = flow.call(
+            "dispatcher",
+            "POST",
+            f"/tickets/{ticket}/dispatch",
+            200,
+            json={"technician_id": USERS["tech2"]["id"]},
+        ).json()
+        assert reassigned["technician_id"] == USERS["tech2"]["id"]
+        flow.start(ticket, 403)
+        still_pending = flow.start(ticket, 409, who="tech2").json()["error"]
+        assert still_pending == lost
+        abort = flow.call(
+            "admin", "POST", f"/tickets/{ticket}/cancel", 409, json={"reason": "Abort"}
+        ).json()["error"]
+        assert abort == lost
+        assert len(commands) == 2 and m1.active(ticket) and flow.get(ticket)["status"] == "assigned"
         status = "pending"
-        flow.start(ticket, 409)
+        flow.start(ticket, 409, who="tech2")
         assert len(commands) == 2 and m1.active(ticket)
         status = "wrong-scope"
         flow.call("admin", "POST", f"/tickets/{ticket}/cancel", 409, json={"reason": "Abort"})
         assert len(commands) == 2 and m1.active(ticket)
         status = "confirmed"
         m1.classrooms.clear()
-        flow.start(ticket, 200)
+        flow.start(ticket, 200, who="tech2")
+        assert len(commands) == 2
         assert m1.active(ticket) and flow.get(ticket)["status"] == "in_repair"
         flow.call("admin", "POST", f"/tickets/{ticket}/cancel", 200, json={"reason": "Abort"})
         assert not m1.active(ticket)
