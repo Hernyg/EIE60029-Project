@@ -26,6 +26,7 @@ let selectedId = null;
 let conflictToken = null;
 let classroomConflictToken = null;
 let actionBusy = false;
+let listVersion = 0;
 let selectionVersion = 0;
 let rooms = new Map();
 
@@ -102,6 +103,8 @@ async function loadRooms() {
 }
 
 async function loadTickets() {
+  const version = ++listVersion;
+  const status = $("status-filter").value;
   $("loading").hidden = false;
   $("refresh").disabled = true;
   $("previous").disabled = true;
@@ -110,8 +113,9 @@ async function loadTickets() {
   showError("");
   try {
     const params = new URLSearchParams({ limit, offset });
-    if ($("status-filter").value) params.set("status", $("status-filter").value);
+    if (status) params.set("status", status);
     const data = await api(`/api/v1/repairs/tickets?${params}`);
+    if (version !== listVersion) return;
     for (const ticket of data.items) {
       const row = document.createElement("tr");
       cell(row, ticket.id);
@@ -122,10 +126,14 @@ async function loadTickets() {
       const view = document.createElement("button");
       view.className = "secondary";
       view.textContent = "View";
+      view.dataset.ticketId = ticket.id;
       view.setAttribute("aria-label", `View ticket ${ticket.id}`);
       view.addEventListener("click", () => showTicket(ticket.id));
       cell(row, "").append(view);
       $("tickets").append(row);
+    }
+    if (status && selectedId && !data.items.some((ticket) => ticket.id === selectedId)) {
+      closeTicket();
     }
     $("empty").hidden = data.items.length !== 0;
     $("count").textContent = `${data.total} ticket${data.total === 1 ? "" : "s"} · Times in Shanghai time`;
@@ -133,12 +141,15 @@ async function loadTickets() {
     $("previous").disabled = offset === 0;
     $("next").disabled = offset + data.items.length >= data.total;
   } catch (error) {
+    if (version !== listVersion) return;
     $("empty").hidden = true;
     $("count").textContent = "";
     showError(error.message);
   } finally {
-    $("loading").hidden = true;
-    $("refresh").disabled = false;
+    if (version === listVersion) {
+      $("loading").hidden = true;
+      $("refresh").disabled = false;
+    }
   }
 }
 
@@ -173,15 +184,31 @@ function addDetail(list, term, value) {
   list.append(dt, dd);
 }
 
+function closeTicket(restoreFocus = false) {
+  const panel = $("detail-panel");
+  const focusWasInPanel = panel.contains(document.activeElement);
+  const view = restoreFocus && $("tickets").querySelector(`button[data-ticket-id="${CSS.escape(selectedId)}"]`);
+  selectionVersion++;
+  selectedId = null;
+  panel.hidden = true;
+  resetConflicts();
+  if (restoreFocus || focusWasInPanel) (view || $("status-filter")).focus();
+}
+
 async function showTicket(id) {
   showError("");
   const version = ++selectionVersion;
+  selectedId = id;
   resetConflicts();
   $("detail-panel").hidden = true;
   try {
     const ticket = await api(`/api/v1/repairs/tickets/${encodeURIComponent(id)}`);
     if (version !== selectionVersion) return;
-    selectedId = ticket.id;
+    const status = $("status-filter").value;
+    if (status && ticket.status !== status) {
+      closeTicket();
+      return;
+    }
     $("detail-title").textContent = `Ticket ${ticket.id}`;
     const list = $("detail");
     list.replaceChildren();
@@ -241,7 +268,7 @@ async function showTicket(id) {
     }
     $("detail-panel").scrollIntoView({ block: "nearest" });
   } catch (error) {
-    showError(error.message);
+    if (version === selectionVersion) showError(error.message);
   }
 }
 
@@ -262,7 +289,8 @@ async function act(action, payload) {
   if (actionBusy || !selectedId) return;
   actionBusy = true;
   const ticketId = selectedId;
-  const buttons = [...$("detail-panel").querySelectorAll("button")];
+  const version = selectionVersion;
+  const buttons = [...$("detail-panel").querySelectorAll("button:not(#close-detail)")];
   buttons.forEach((button) => { button.disabled = true; });
   showError("");
   showNotice("");
@@ -273,9 +301,10 @@ async function act(action, payload) {
     showNotice(action === "followup" ? `Follow-up reported as ${ticket.id}.` : "Ticket updated.");
     offset = 0;
     await loadTickets();
-    await showTicket(ticket.id);
+    if (version === selectionVersion) await showTicket(ticket.id);
   } catch (error) {
-    if (action === "start" && selectedId === ticketId && [
+    if (version !== selectionVersion) return;
+    if (action === "start" && [
       "CLASSROOM_COORDINATION_REQUIRED", "CLASSROOM_CONFIRMATION_REQUIRED",
     ].includes(error.code)) {
       resetConflicts();
@@ -295,7 +324,7 @@ async function act(action, payload) {
       }
       $("classroom-warning").hidden = false;
     }
-    if (action === "start" && error.code === "CONFLICTS_REQUIRE_CONFIRMATION" && selectedId === ticketId) {
+    if (action === "start" && error.code === "CONFLICTS_REQUIRE_CONFIRMATION") {
       resetConflicts();
       conflictToken = error.details?.conflict_token || null;
       for (const booking of error.details?.bookings || []) {
@@ -383,6 +412,7 @@ $("report-form").addEventListener("submit", async (event) => {
 
 $("dispatch-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const version = selectionVersion;
   $("dispatch-submit").disabled = true;
   showError("");
   showNotice("");
@@ -393,7 +423,7 @@ $("dispatch-form").addEventListener("submit", async (event) => {
     });
     showNotice(`Ticket ${ticket.id} assigned to ${ticket.technician_id}.`);
     await loadTickets();
-    await showTicket(ticket.id);
+    if (version === selectionVersion) await showTicket(ticket.id);
   } catch (error) {
     showError(error.message);
   } finally {
@@ -412,6 +442,7 @@ $("logout").addEventListener("click", async () => {
 });
 
 $("refresh").addEventListener("click", loadTickets);
+$("close-detail").addEventListener("click", () => closeTicket(true));
 $("status-filter").addEventListener("change", () => { offset = 0; loadTickets(); });
 $("previous").addEventListener("click", () => { offset = Math.max(0, offset - limit); loadTickets(); });
 $("next").addEventListener("click", () => { offset += limit; loadTickets(); });
