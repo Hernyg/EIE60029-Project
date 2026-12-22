@@ -147,8 +147,9 @@ def test_typed_date_opens_its_month_and_keeps_partial_input(preview):
             page.goto(preview)
             form = page.locator("#application-form")
             form.locator('select[name="room_id"]').select_option("room-demo-101")
-            next_month = (datetime.now(ZoneInfo("Asia/Shanghai")).date().replace(day=28)
-                          + timedelta(days=4)).replace(day=10)
+            next_month = (
+                datetime.now(ZoneInfo("Asia/Shanghai")).date().replace(day=28) + timedelta(days=4)
+            ).replace(day=10)
             start_input = form.get_by_label("Starts at (Shanghai time)")
             start_input.fill(f"{next_month.isoformat()}T09:00")
             start = form.locator(".date-time-field").first
@@ -156,9 +157,12 @@ def test_typed_date_opens_its_month_and_keeps_partial_input(preview):
             assert start.locator('[role="group"]').get_attribute("aria-label") == (
                 f"{next_month.strftime('%B %Y')} available dates"
             )
-            assert start.get_by_role("button", name=next_month.isoformat()).get_attribute(
-                "aria-pressed"
-            ) == "true"
+            assert (
+                start.get_by_role("button", name=next_month.isoformat()).get_attribute(
+                    "aria-pressed"
+                )
+                == "true"
+            )
             start_input.fill("2027-99")
             assert start_input.input_value() == "2027-99"
         finally:
