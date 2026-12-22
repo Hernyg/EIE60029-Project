@@ -3,8 +3,9 @@ import test from "node:test";
 import {
   applicationClient, applicationPayloadFromValues, applicationStatusLabel, applicationStatusTone,
   CAMPUS_TIME_ZONE, campusTimeToIso, campusDateTimeInput, formatCampusTime,
-  canEditApplication, canWithdrawApplication, withdrawAfterConfirmation,
+  canEditApplication, canWithdrawApplication, withdrawAfterConfirmation, validateBookingSelection, roomDateAvailable,
 } from "../app/classroom-applications.js";
+import * as applicationModule from "../app/classroom-applications.js";
 
 function withClientTimeZone(zone, callback) {
   const previous = process.env.TZ;
@@ -241,4 +242,90 @@ test("edit and withdrawal surface stale versions and uncertain M1 release", asyn
   await assert.rejects(uncertain.withdraw("app-1", 3), /hold could not be confirmed/);
   assert.equal(applicationStatusLabel({ status: "approved", pending_action: "withdrawn" }),
     "Withdrawal pending");
+});
+
+test("rejects past and closed Shanghai slots from the selected room schedule", () => {
+  const room = { id: "room-a", active: true, booking_modes: ["whole_room"], time_zone: "Asia/Shanghai", opening_hours: {
+    monday: [{ opens: "09:00", closes: "12:00" }, { opens: "13:00", closes: "17:00" }],
+    tuesday: [{ opens: "10:00", closes: "18:00" }],
+  } };
+  const now = Date.parse("2027-01-04T02:30:00Z");
+  const values = (start, end) => new Map([...entered, ["room_id", "room-a"], ["starts_at", start], ["ends_at", end]]);
+  assert.equal(validateBookingSelection(values("2027-01-04T09:00", "2027-01-04T11:00"), room, now).starts_at, "Choose a future start time.");
+  assert.match(validateBookingSelection(values("2027-01-09T10:00", "2027-01-09T11:00"), room, now).starts_at, /closed/);
+  assert.match(validateBookingSelection(values("2027-01-04T11:00", "2027-01-04T14:00"), room, now).ends_at, /closed/);
+  assert.deepEqual(validateBookingSelection(values("2027-01-05T10:00", "2027-01-05T18:00"), room, now), {});
+});
+
+
+test("calendar dates and exact room boundaries follow Shanghai time in every device zone", () => {
+  const room = { id: "room-a", active: true, booking_modes: ["whole_room"], time_zone: "Asia/Shanghai", opening_hours: {
+    monday: [{ opens: "09:00", closes: "12:00" }, { opens: "13:00", closes: "17:00" }],
+    saturday: [{ opens: "10:00", closes: "14:00" }],
+  } };
+  const now = Date.parse("2027-01-04T00:00:00Z");
+  const values = (start, end) => new Map([...entered, ["room_id", "room-a"], ["starts_at", start], ["ends_at", end]]);
+  for (const zone of ["UTC", "Asia/Shanghai", "America/New_York"]) withClientTimeZone(zone, () => {
+    assert.equal(roomDateAvailable("2027-01-03", room, now), false);
+    assert.equal(roomDateAvailable("2027-01-04", room, now), true);
+    assert.equal(roomDateAvailable("2027-01-09", room, now), true);
+    assert.equal(roomDateAvailable("2027-01-10", room, now), false);
+    assert.deepEqual(validateBookingSelection(values("2027-01-04T09:31", "2027-01-04T12:00"), room, now), {});
+    assert.match(validateBookingSelection(values("2027-01-04T09:31", "2027-01-04T12:01"), room, now).ends_at, /closed/);
+    assert.match(validateBookingSelection(values("2027-01-04T08:59", "2027-01-04T10:00"), room, now).starts_at, /closed/);
+    assert.match(validateBookingSelection(values("2027-01-04T10:00", "2027-01-04T10:00"), room, now).ends_at, /after start/);
+  });
+});
+
+
+test("purpose-only edit keeps historical room and exact timestamps even if hours changed", () => {
+  const original = { room_id: "room-a", starts_at: "2027-01-04T01:00:37.123Z", ends_at: "2027-01-04T02:00:41.456Z" };
+  const room = { id: "room-a", active: true, booking_modes: ["whole_room"], time_zone: "Asia/Shanghai", opening_hours: { monday: [] } };
+  const values = new Map([["room_id", "room-a"], ["starts_at", "2027-01-04T09:00"], ["ends_at", "2027-01-04T10:00"], ["purpose", "Revised purpose"]]);
+  assert.deepEqual(validateBookingSelection(values, room, Date.parse("2027-01-03T00:00:00Z"), original), {});
+  const payload = applicationPayloadFromValues(values, original);
+  assert.equal(payload.starts_at, original.starts_at);
+  assert.equal(payload.ends_at, original.ends_at);
+});
+
+test("catalogue outage and missing purpose keep an otherwise valid form ineligible", () => {
+  const values = new Map([...entered, ["starts_at", "2027-01-06T09:00"], ["ends_at", "2027-01-06T10:00"], ["purpose", ""]]);
+  const errors = validateBookingSelection(values, null, Date.parse("2027-01-01T00:00:00Z"));
+  assert.match(errors.room_id, /unavailable/);
+  assert.match(errors.purpose, /purpose/);
+});
+
+test("malformed catalogue hours fail closed without throwing", () => {
+  const room = { id: "room-demo-101", active: true, booking_modes: ["whole_room"], time_zone: "Asia/Shanghai", opening_hours: { wednesday: [null] } };
+  const errors = validateBookingSelection(entered, room, Date.parse("2027-01-01T00:00:00Z"));
+  assert.match(errors.room_id, /unavailable/);
+  assert.equal(roomDateAvailable("2027-01-06", room), false);
+});
+
+
+test("changing rooms cannot retain an unchanged but already elapsed start", () => {
+  const original = { room_id: "room-a", starts_at: "2026-12-20T01:00:00Z", ends_at: "2026-12-20T02:00:00Z" };
+  const room = { id: "room-b", active: true, booking_modes: ["whole_room"], time_zone: "Asia/Shanghai", opening_hours: { sunday: [{ opens: "08:00", closes: "12:00" }] } };
+  const values = new Map([["room_id", "room-b"], ["starts_at", "2026-12-20T09:00"], ["ends_at", "2026-12-20T10:00"], ["purpose", "Lecture"]]);
+  assert.match(validateBookingSelection(values, room, Date.parse("2026-12-22T00:00:00Z"), original).starts_at, /future/);
+});
+
+test("room changes validate preserved seconds against the new closing boundary", () => {
+  const original = { room_id: "room-a", starts_at: "2027-01-04T01:00:37.123Z", ends_at: "2027-01-04T02:00:41.456Z" };
+  const room = { id: "room-b", active: true, booking_modes: ["whole_room"], time_zone: "Asia/Shanghai", opening_hours: { monday: [{ opens: "09:00", closes: "10:00" }] } };
+  const values = new Map([["room_id", "room-b"], ["starts_at", "2027-01-04T09:00"], ["ends_at", "2027-01-04T10:00"], ["purpose", "Lecture"]]);
+  assert.equal(applicationPayloadFromValues(values, original).ends_at, original.ends_at);
+  assert.match(validateBookingSelection(values, room, Date.parse("2027-01-01T00:00:00Z"), original).ends_at, /closed/);
+});
+
+test("end calendar requires a start and excludes dates that cannot contain a valid end", () => {
+  const room = { id: "room-a", active: true, booking_modes: ["whole_room"], time_zone: "Asia/Shanghai", opening_hours: {
+    monday: [{ opens: "09:00", closes: "12:00" }], tuesday: [{ opens: "09:00", closes: "12:00" }],
+  } };
+  const now = Date.parse("2027-01-01T00:00:00Z");
+  assert.equal(applicationModule.roomEndDateAvailable("2027-01-04", room, null, now), false);
+  assert.equal(applicationModule.roomEndDateAvailable("2027-01-03", room, "2027-01-04T10:00:00Z", now), false);
+  assert.equal(applicationModule.roomEndDateAvailable("2027-01-04", room, "2027-01-04T02:00:00Z", now), true);
+  assert.equal(applicationModule.roomEndDateAvailable("2027-01-05", room, "2027-01-04T02:00:00Z", now), false);
+  assert.equal(applicationModule.roomEndDateAvailable("2027-01-04", room, "2027-01-04T04:00:00Z", now), false);
 });

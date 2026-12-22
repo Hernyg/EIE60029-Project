@@ -41,3 +41,15 @@
   .classroom-page .time-fields, .classroom-page .application-row { grid-template-columns: 1fr; }
   .classroom-page .application-row { gap: 4px; }
 }
+
+.classroom-page .field-error:not([hidden]) { display: block; color: #7b3428; font-size: 13px; margin-top: 5px; }
+.classroom-page [aria-invalid="true"] { border-color: #a44937; }
+.classroom-page .availability-calendar { margin: -12px 0 18px; }
+.classroom-page .availability-calendar > button { margin-bottom: 8px; }
+.classroom-page .availability-calendar [role="group"] { padding: 12px; border: 1px solid #cbd5ca; border-radius: 6px; }
+.classroom-page .calendar-navigation { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.classroom-page .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(32px, 1fr)); gap: 4px; margin: 12px 0; }
+.classroom-page .calendar-grid button { min-height: 38px; padding: 4px; }
+.classroom-page .calendar-grid button[aria-pressed="true"] { outline: 3px solid #245038; }
+.classroom-page .calendar-grid button:disabled { opacity: .4; cursor: not-allowed; }
+.classroom-page .calendar-weekday { text-align: center; font-size: 12px; font-weight: 700; }

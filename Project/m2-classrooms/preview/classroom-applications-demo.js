@@ -16,6 +16,7 @@ const applications = scenario === "empty" ? [] : Array.from({ length: 23 }, (_, 
   rejection_reason: index % statuses.length === 3 ? "Room needed for maintenance" : null,
   version: index + 1,
 }));
+window.__m2PreviewReadApplication = (id) => ({ ...applications.find((item) => item.application_id === id) });
 const history = new Map(applications.map((application, index) => [
   application.application_id,
   Array.from({ length: index === 0 ? 23 : 2 }, (_, eventIndex) => ({
@@ -38,10 +39,14 @@ async function roomRequest(path) {
   if (scenario === "rooms-denied") return response(403, { error: { code: "FORBIDDEN" } });
   if (scenario === "rooms-empty") return response(200, { items: [], total: 0 });
   const offset = Number(new URL(path, location.origin).searchParams.get("offset") || 0);
+  const daily = Object.fromEntries(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+    .map((day) => [day, [{ opens: "08:00", closes: "23:59" }]]));
+  const weekdays = Object.fromEntries(["monday", "tuesday", "wednesday", "thursday", "friday"]
+    .map((day) => [day, [{ opens: "10:00", closes: "12:00" }, { opens: "13:00", closes: "18:00" }]]));
   const rooms = [
-    { id: "room-demo-101", building: "East", number: "101", name: "Seminar room", active: true, booking_modes: ["whole_room"] },
+    { id: "room-demo-101", building: "East", number: "101", name: "Seminar room", active: true, booking_modes: ["whole_room"], time_zone: "Asia/Shanghai", opening_hours: daily },
     { id: "seat-only", building: "East", number: "102", name: "Study room", active: true, booking_modes: ["seat"] },
-    { id: "room-demo-201", building: "West", number: "201", name: "Lecture room", active: true, booking_modes: ["whole_room"] },
+    { id: "room-demo-201", building: "West", number: "201", name: "Lecture room", active: true, booking_modes: ["whole_room"], time_zone: "Asia/Shanghai", opening_hours: weekdays },
   ];
   return response(200, { items: rooms.slice(offset, offset + 2), total: rooms.length });
 }
