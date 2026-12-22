@@ -8,7 +8,7 @@ Authenticate with the D session: `Authorization: Bearer <D session token>`. M1 c
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /availability?starts_at&ends_at[&room_id][&outlet_type]` | Seats with `reservable` and `reasons[]`: `{"source": "M2_APPROVAL"\|"M3_REPAIR", "record_id"}`, `M1_BOOKING`, `ROOM_CLOSED`, `SEAT_INACTIVE`, `DEPARTMENT_NOT_ALLOWED`, `DEPARTMENT_UNKNOWN`. Period up to 24 hours. `outlet_type`: `none`, `fixed`, `power_track` |
+| `GET /availability?starts_at&ends_at[&room_id][&outlet_type]` | Seats with `reservable` and `reasons[]`: `{"source": "M2_APPROVAL"\|"M3_REPAIR", "record_id"}`, `M1_BOOKING`, `ROOM_CLOSED`, `SEAT_INACTIVE`, `DEPARTMENT_NOT_ALLOWED`, `DEPARTMENT_UNKNOWN`, `OUTSIDE_BOOKING_WINDOW` (start in the past or more than 72 hours ahead, the same rule create applies). Period up to 24 hours. `outlet_type`: `none`, `fixed`, `power_track` |
 | `GET /rooms/{room_id}/seats` | Seats with current D labels, outlets and status, restricted to existing M1-bookable IDs |
 | `POST /bookings` | Body `{seat_id, starts_at, ends_at}`. Optional `Idempotency-Key` header: same key and body → `200` with the original booking; different body → `409 IDEMPOTENCY_MISMATCH` |
 | `GET /bookings[?status&limit&offset]` | Own bookings, newest first |
