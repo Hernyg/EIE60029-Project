@@ -4,6 +4,7 @@ import os
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
 from dotenv import dotenv_values
 from playwright.sync_api import expect, sync_playwright
 from test_d_m1 import CONFIG_PATH
@@ -12,7 +13,8 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 WINDOW = timedelta(hours=72)
 
 
-def test_start_times_beyond_72_hours_are_not_offered_or_reservable():
+@pytest.mark.parametrize("login", ["DEMO-STUDENT-001", "DEMO-TA-001", "DEMO-TEACHER-001"])
+def test_start_times_beyond_72_hours_are_not_offered_or_reservable(login):
     config = dotenv_values(CONFIG_PATH)
     origin = os.getenv("TEST_D_ORIGIN") or f"http://127.0.0.1:{config.get('D_PORT') or 8000}"
 
@@ -20,7 +22,7 @@ def test_start_times_beyond_72_hours_are_not_offered_or_reservable():
         browser = playwright.chromium.launch()
         page = browser.new_page()
         page.goto(origin)
-        page.get_by_label("Login number").fill("DEMO-TEACHER-001")
+        page.get_by_label("Login number").fill(login)
         page.get_by_label("Password", exact=True).fill(config["D_SEED_PASSWORD"])
         page.get_by_role("button", name="Log in", exact=True).click()
         expect(page.get_by_role("heading", name="Room catalogue")).to_be_visible()
