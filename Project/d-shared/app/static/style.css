@@ -95,6 +95,7 @@ dl { display: grid; grid-template-columns: max-content 1fr; gap: 10px 24px; marg
 dt { font-weight: 650; color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 .repairs-page .list-heading, .repairs-page .list-tools { flex-wrap: wrap; }
+.repairs-page #detail-panel .list-heading { margin-top: 0; }
 .repairs-page table { min-width: 760px; }
 .repairs-page .panel form { max-width: 560px; }
 .repairs-page #ticket-history { padding-left: 20px; line-height: 1.6; overflow-wrap: anywhere; }
