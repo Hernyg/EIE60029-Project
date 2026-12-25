@@ -326,10 +326,16 @@ function checkInNote(starts) {
   return `Check in with the code shown in the room between ${moment(t - CHECK_IN_OPENS_MS)} and ${clock(t + NO_SHOW_MS)}, or the seat is released and a no-show is recorded.`;
 }
 
+// The limit applies to every rolling window, not to all bookings added up (EIE-76 review). A new
+// booking adds at most its own length to any window, so busiest + length within the limit is
+// certainly fine; otherwise only M1 can tell, and it checks when the booking is confirmed.
 function allowanceNote(length) {
   if (!allowance) return "";
-  const after = allowance.used_minutes + allowance.upcoming_minutes + length;
-  return ` It uses ${duration(length)} of seat time; with your other bookings that makes ${duration(after)} (limit ${duration(allowance.limit_minutes)} in any ${allowance.window_hours} hours).`;
+  const { busiest_minutes: busiest, limit_minutes: cap, window_hours: hours } = allowance;
+  const fits = busiest + length <= cap
+    ? "This booking keeps you within the limit."
+    : "This booking may go over the limit, depending on which hours it shares with your other bookings; it is checked when you confirm.";
+  return ` It uses ${duration(length)} of seat time. Any ${hours} hours can hold at most ${duration(cap)} of your seat time, and your busiest ${hours} hours hold ${duration(busiest)}. ${fits}`;
 }
 
 async function book(seat, slot, button) {
@@ -548,7 +554,7 @@ function cancelButton(booking) {
   return button;
 }
 
-// ---- booking history -------------------------------------------------------------------------
+// ---- all bookings -----------------------------------------------------------------------------
 async function loadBookings() {
   $("loading").hidden = false;
   $("refresh").disabled = true;
@@ -613,10 +619,9 @@ async function loadStanding() {
   box.hidden = !data.ban && data.violations_in_window === 0;
   allowance = data.allowance || null;
   if (allowance) {
-    const { used_minutes: used, upcoming_minutes: ahead, limit_minutes: cap, window_hours: hours } = allowance;
-    $("allowance-text").textContent = `${duration(used)} used in the last ${hours} hours · ${duration(ahead)} booked ahead · limit ${duration(cap)} in any ${hours} hours`;
-    $("meter-used").style.width = `${Math.min(100, (used / cap) * 100)}%`;
-    $("meter-upcoming").style.width = `${Math.min(100 - Math.min(100, (used / cap) * 100), (ahead / cap) * 100)}%`;
+    const { used_minutes: used, upcoming_minutes: ahead, busiest_minutes: busiest, limit_minutes: cap, window_hours: hours } = allowance;
+    $("allowance-text").textContent = `Busiest ${hours} hours: ${duration(busiest)} of ${duration(cap)} · ${duration(used)} used in the last ${hours} hours · ${duration(ahead)} booked ahead`;
+    $("meter-busiest").style.width = `${Math.min(100, (busiest / cap) * 100)}%`;
     $("allowance").hidden = false;
   }
 }

@@ -136,8 +136,7 @@ td .secondary + .secondary, td form + .secondary { margin-left: 6px; }
 .bookings-page .allowance { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px 22px; margin-top: 24px; font-size: 14px; color: var(--muted); }
 .bookings-page .allowance strong { color: var(--ink); margin-right: 8px; }
 .bookings-page .meter { display: flex; height: 8px; margin-top: 12px; background: var(--soft); border-radius: 999px; overflow: hidden; }
-.bookings-page #meter-used { background: var(--brand); }
-.bookings-page #meter-upcoming { background: var(--accent); }
+.bookings-page #meter-busiest { background: var(--brand); }
 .bookings-page .search-card { margin-top: 16px; }
 .bookings-page td.actions { text-align: right; white-space: nowrap; }
 .bookings-page td.booking-id { color: var(--muted); font-size: 13px; }

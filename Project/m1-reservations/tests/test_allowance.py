@@ -294,6 +294,7 @@ def test_standing_shows_time_used_and_time_booked_ahead(api, client, clock, a3):
     assert allowance(client) == {
         "used_minutes": 60,
         "upcoming_minutes": 180 + 240,
+        "busiest_minutes": 240 + 240,  # one 24 hours from 08:00 holds both
         "limit_minutes": 480,
         "window_hours": 24,
     }
@@ -313,3 +314,19 @@ def test_standing_counts_only_the_last_24_hours(client, clock, a4):
 
 def test_standing_shows_only_the_students_own_allowance(client, a4):
     assert allowance(client, "student2")["used_minutes"] == 0
+
+
+def test_standing_reports_the_busiest_24_hours_not_the_sum_of_bookings(api, client):
+    """EIE-76 review: the limit is per rolling 24 hours, so two 4-hour bookings a day apart
+    total 8 hours but never share a 24-hour window with more than 4 hours of seat time."""
+    book(api, at(3, 13), at(3, 17))
+    book(api, at(4, 13), at(4, 17), seat=SEAT_B)
+    standing = allowance(client)
+    assert standing["upcoming_minutes"] == 480
+    assert standing["busiest_minutes"] == 240
+    book(api, at(4, 9), at(4, 12), seat=SEAT_C, who="student2")  # unrelated student
+    assert allowance(client)["busiest_minutes"] == 240
+
+
+def test_standing_busiest_is_zero_with_no_charged_time(client):
+    assert allowance(client)["busiest_minutes"] == 0

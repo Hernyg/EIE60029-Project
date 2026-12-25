@@ -40,6 +40,7 @@ class Ban(BaseModel):
 class Allowance(BaseModel):
     used_minutes: int
     upcoming_minutes: int
+    busiest_minutes: int
     limit_minutes: int
     window_hours: int
 
