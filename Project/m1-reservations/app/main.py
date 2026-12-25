@@ -247,7 +247,7 @@ def create_app(settings=None, clock=None, http=None):
 
     @app.get("/api/v1/me/standing", response_model=Standing, responses=ERROR_RESPONSES)
     def standing(who: User):
-        return bans.standing(who)
+        return {**bans.standing(who), "allowance": bookings.allowance(who)}
 
     @app.post("/api/v1/maintenance/sweep", responses=ERROR_RESPONSES)
     def run_sweep(who: User):

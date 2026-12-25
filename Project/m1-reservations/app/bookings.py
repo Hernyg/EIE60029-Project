@@ -6,6 +6,7 @@ Check order follows M1-R12 in Notes/requirements/m1-seat-booking.md; checks not 
 
 import hashlib
 import json
+import math
 from datetime import UTC, timedelta
 from zoneinfo import ZoneInfo
 
@@ -332,6 +333,45 @@ class Bookings:
                     "limit_minutes": limit,
                 },
             )
+
+    def allowance(self, user):
+        """EIE-76 (P-13): the student's charged time in the last 24 hours, from now on, and in
+        the busiest 24-hour window that is not yet over, by the same charging rules as
+        check_allowance. For display only."""
+        now = self.clock()
+        span = timedelta(hours=self.settings.allowance_window_hours)
+        with self.engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    text("""SELECT status, starts_at, ends_at, ended_at, cancelled_at, cancel_reason
+                      FROM m1.bookings WHERE user_id = :user AND ends_at > :since"""),
+                    {"user": user["id"], "since": now - span},
+                )
+                .mappings()
+                .all()
+            )
+        used = upcoming = timedelta()
+        intervals = []
+        for row in rows:
+            charged = rules.charged_interval(row, now, self.grace())
+            if charged:
+                intervals.append(charged)
+                starts, ends = charged
+                used += max(min(ends, now) - max(starts, now - span), timedelta())
+                upcoming += max(ends - max(starts, now), timedelta())
+        # The limit holds per rolling window, so the figure to compare with it is the busiest
+        # window a new booking could join, not used + upcoming (EIE-76 review).
+        busiest = 0
+        if intervals:
+            last = max(ends for _, ends in intervals)
+            busiest = rules.busiest_window(intervals, now, max(last, now + span), span)[1]
+        return {
+            "used_minutes": math.ceil(used.total_seconds() / 60),
+            "upcoming_minutes": math.ceil(upcoming.total_seconds() / 60),
+            "busiest_minutes": busiest,
+            "limit_minutes": self.settings.allowance_minutes,
+            "window_hours": self.settings.allowance_window_hours,
+        }
 
     def check_seat(self, conn, seat, starts_at, ends_at, now):
         restrictions = overlapping_restrictions(conn, seat["room_id"], starts_at, ends_at)
