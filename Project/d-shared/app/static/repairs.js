@@ -79,8 +79,11 @@ function badge(status) {
   return span;
 }
 
-function roomLabel(id) {
-  return rooms.get(id) || id;
+function roomLabel(ticket) {
+  if (ticket.room?.name && ticket.room?.building) {
+    return `${ticket.room.name} (${ticket.room.building})`;
+  }
+  return rooms.get(ticket.room_id) || ticket.room_id;
 }
 
 async function loadRooms() {
@@ -119,7 +122,7 @@ async function loadTickets() {
     for (const ticket of data.items) {
       const row = document.createElement("tr");
       cell(row, ticket.id);
-      cell(row, roomLabel(ticket.room_id));
+      cell(row, roomLabel(ticket));
       cell(row, "").append(badge(ticket.status));
       cell(row, formatTime(ticket.created_at));
       cell(row, ticket.description.length > 80 ? `${ticket.description.slice(0, 80)}…` : ticket.description);
@@ -213,7 +216,7 @@ async function showTicket(id) {
     const list = $("detail");
     list.replaceChildren();
     addDetail(list, "Status", badge(ticket.status));
-    addDetail(list, "Room", roomLabel(ticket.room_id));
+    addDetail(list, "Room", roomLabel(ticket));
     addDetail(list, "Seat", ticket.seat_id);
     addDetail(list, "Problem", ticket.description);
     addDetail(list, "Severity", ticket.severity === "safety_hazard" ? "Safety hazard" : "Normal");
@@ -462,8 +465,10 @@ async function start() {
       : canReport
         ? "Report a fault in a room and follow its progress."
         : "Tickets assigned to you appear here.";
-    try { await loadRooms(); }
-    catch (error) { if (canReport) showError(error.message); }
+    if (canReport) {
+      try { await loadRooms(); }
+      catch (error) { showError(error.message); }
+    }
     await loadTickets();
   } catch (error) {
     showError(error.message);
