@@ -17,7 +17,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import create_engine, text
+from sqlalchemy import bindparam, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.catalogue import register_catalogue_routes
@@ -660,7 +660,14 @@ def create_app(settings=None, clock=None):
         return FileResponse(ASSETS.parent / page)
 
     async def relay(
-        request, token, base_url, prefix, unavailable, extra_headers=None, module_errors=False
+        request,
+        token,
+        base_url,
+        prefix,
+        unavailable,
+        extra_headers=None,
+        module_errors=False,
+        on_success=None,
     ):
         """Forward a same-origin browser call to a module as a bearer request.
 
@@ -690,7 +697,10 @@ def create_app(settings=None, clock=None):
                     json=payload,
                 )
             if result.is_success or result.is_client_error:
-                return JSONResponse(result.json(), status_code=result.status_code)
+                body = result.json()
+                if result.is_success and on_success is not None:
+                    body = on_success(body)
+                return JSONResponse(body, status_code=result.status_code)
             if module_errors and result.status_code == 503:
                 body = result.json()
                 error = body.get("error") if isinstance(body, dict) else None
@@ -720,12 +730,53 @@ def create_app(settings=None, clock=None):
     @app.post("/api/v1/repairs/tickets/{ticket_id}/cancel", include_in_schema=False)
     @app.post("/api/v1/repairs/tickets/{ticket_id}/rating", include_in_schema=False)
     @app.post("/api/v1/repairs/tickets/{ticket_id}/followup", include_in_schema=False)
-    async def repair_tickets(request: Request, token=Depends(repair_session)):
+    async def repair_tickets(
+        request: Request, token=Depends(repair_session), connection=Depends(database)
+    ):
         ticket_id = request.path_params.get("ticket_id")
         if ticket_id is not None and not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", ticket_id):
             raise Error(404, "TICKET_NOT_FOUND", "Ticket not found.")
         unavailable = Error(503, "REPAIRS_UNAVAILABLE", "Repair service temporarily unavailable.")
-        return await relay(request, token, settings.m3_base_url, "/api/v1/repairs", unavailable)
+
+        def add_room_labels(body):
+            if ticket_id is None:
+                tickets = body.get("items") if isinstance(body, dict) else None
+            else:
+                tickets = [body]
+            if not isinstance(tickets, list) or any(
+                not isinstance(ticket, dict) or not isinstance(ticket.get("room_id"), str)
+                for ticket in tickets
+            ):
+                raise Error(503, "ROOM_METADATA_UNAVAILABLE", "Room locations unavailable.")
+            room_ids = {ticket["room_id"] for ticket in tickets}
+            if not room_ids:
+                return body
+            rows = connection.execute(
+                text("SELECT id, name, building FROM d.rooms WHERE id IN :ids").bindparams(
+                    bindparam("ids", expanding=True)
+                ),
+                {"ids": sorted(room_ids)},
+            ).mappings()
+            labels = {row["id"]: {"name": row["name"], "building": row["building"]} for row in rows}
+            if len(labels) != len(room_ids):
+                raise Error(503, "ROOM_METADATA_UNAVAILABLE", "Room locations unavailable.")
+            for ticket in tickets:
+                ticket["room"] = labels[ticket["room_id"]]
+            return body
+
+        route = request.scope["route"].path
+        enrich = request.method == "GET" and route in {
+            "/api/v1/repairs/tickets",
+            "/api/v1/repairs/tickets/{ticket_id}",
+        }
+        return await relay(
+            request,
+            token,
+            settings.m3_base_url,
+            "/api/v1/repairs",
+            unavailable,
+            on_success=add_room_labels if enrich else None,
+        )
 
     @app.get("/bookings", include_in_schema=False)
     def bookings_page(request: Request, connection=Depends(database)):
