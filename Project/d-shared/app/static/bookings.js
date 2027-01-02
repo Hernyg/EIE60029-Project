@@ -439,7 +439,8 @@ function cancelButton(booking) {
 async function loadStanding() {
   const data = await api("/api/v1/reservations/me/standing");
   const box = $("standing");
-  if (data.ban) {
+  banned = Boolean(data.ban);
+  if (banned) {
     const ends = new Date(data.ban.ends_at);
     box.textContent = `You can't make new bookings until ${dayLabel(parts(ends).day)}, ${clock(ends)}, because of ${data.ban.marks_in_window} no-shows in 30 days. Your existing bookings are kept.`;
     box.className = "standing banned";

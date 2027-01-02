@@ -237,6 +237,9 @@ class Bookings:
                     original = self.replay(conn, user, idempotency_key, digest)
                     if original is not None:
                         return 200, original
+                # A sweep can commit a new ban while we wait for LOCK_USER.
+                # Read the clock again after locking, preserving idempotent replays.
+                self.bans.refuse_if_banned(conn, user, self.clock())
                 self.check_user_limits(conn, user, starts_at, ends_at, now)
                 lock(conn, LOCK_ROOM, seat["room_id"])
                 current = self.current_seat(user, seat["id"], seat["room_id"])
