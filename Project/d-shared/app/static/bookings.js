@@ -2,6 +2,7 @@
 const $ = (id) => document.getElementById(id);
 const ZONE = "Asia/Shanghai";
 const OFFSET = "+08:00"; // Shanghai has no daylight saving time
+const BOOKING_WINDOW_MS = 72 * 3600000; // M1_BOOKING_WINDOW_HOURS; M1 still enforces it
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const limit = 10;
 let csrfToken = "";
@@ -22,6 +23,7 @@ const REASONS = {
   SEAT_INACTIVE: "Out of service",
   DEPARTMENT_NOT_ALLOWED: "Reserved for another department",
   DEPARTMENT_UNKNOWN: "Your department is not recorded",
+  OUTSIDE_BOOKING_WINDOW: "Outside the 72-hour booking window",
 };
 const MESSAGES = {
   INVALID_DURATION: "Bookings last 1 to 4 whole hours.",
@@ -142,18 +144,23 @@ function fillStarts() {
   const day = $("day").value;
   const now = parts(new Date());
   $("start").replaceChildren();
-  // Quarter-hour starts that leave room for at least one hour before closing.
+  // Quarter-hour starts that leave room for at least one hour before closing and lie inside
+  // the booking window (EIE-85). M1 still enforces the window on search and on booking.
+  const latest = Date.now() + BOOKING_WINDOW_MS;
   const starts = [];
+  let beyondWindow = false;
   for (const interval of room?.opening_hours[weekday(day)] || []) {
     for (let m = 0; m < 24 * 60; m += 15) {
       const fits = m >= minutes(interval.opens) && m + 60 <= minutes(interval.closes);
       const future = day !== now.day || m > now.minute;
-      if (fits && future && !starts.includes(m)) starts.push(m);
+      const inWindow = new Date(at(day, m)).getTime() <= latest;
+      if (fits && future && !inWindow) beyondWindow = true;
+      if (fits && future && inWindow && !starts.includes(m)) starts.push(m);
     }
   }
   starts.sort((a, b) => a - b);
   for (const m of starts) option($("start"), String(m), hhmm(m));
-  if (starts.length === 0) option($("start"), "", "Closed").disabled = true;
+  if (starts.length === 0) option($("start"), "", beyondWindow ? "More than 72 hours ahead" : "Closed").disabled = true;
   if (previous !== "" && starts.includes(Number(previous))) $("start").value = previous;
   $("start").disabled = starts.length === 0;
   $("search").disabled = starts.length === 0 || banned;

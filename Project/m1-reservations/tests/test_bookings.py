@@ -151,6 +151,17 @@ def test_availability_explains_each_unavailable_seat(api):
     assert all({"source": "DEPARTMENT_NOT_ALLOWED"} in s["reasons"] for s in other.values())
 
 
+def test_availability_marks_starts_outside_the_booking_window(api, clock):
+    """EIE-85: search agrees with create, so no Book button appears for a refused start."""
+    clock.set(at(3, 8))
+    window = {"source": "OUTSIDE_BOOKING_WINDOW"}
+    at_cutoff = api.availability("student", ROOM, at(6, 8), at(6, 9))  # exactly 72 hours
+    assert at_cutoff[SEAT]["reservable"] and window not in at_cutoff[SEAT]["reasons"]
+    for starts in (at(6, 8, 15), at(3, 7, 45)):  # just past the cutoff, already started
+        seats = api.availability("student", ROOM, starts, starts + timedelta(hours=1))
+        assert all(window in s["reasons"] and not s["reservable"] for s in seats.values())
+
+
 def test_outlet_filter(api):
     seats = api.availability("student", ROOM, at(3, 10), at(3, 11), outlet_type="power_track")
     assert list(seats) == ["seat-demo-101-03"]

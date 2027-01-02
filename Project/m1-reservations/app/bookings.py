@@ -101,10 +101,14 @@ class Bookings:
                 ]
                 for room in {seat["room_id"] for seat in seats}
             }
+        # EIE-85: search agrees with create, so a start create would refuse is never offered.
+        window = rules.window_error(starts_at, now, self.settings.booking_window_hours)
         result = []
         for seat in seats:
             room = rooms[seat["room_id"]]
             reasons = list(blocked[seat["room_id"]])
+            if window:
+                reasons.append({"source": window})
             if not seat["room_active"] or rules.opening_error(
                 starts_at, ends_at, room["opening_hours"], self.settings.time_zone
             ):
