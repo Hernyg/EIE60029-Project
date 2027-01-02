@@ -146,3 +146,15 @@ def test_rejects_naive_times_and_does_not_expose_upstream_body(rig):
     assert requests == []
     with pytest.raises(ToolError, match="M3 returned HTTP 503"):
         status("unavailable")
+
+
+def test_declined_action_cannot_be_confirmed_later(rig):
+    server, requests, _ = rig
+    tool = server._tool_manager.get_tool
+    pending = tool("prepare_classroom_application").fn("r-1", START, END, "Seminar")
+    key = pending["confirmation_id"]
+    assert tool("decline_action").fn(key) == {"discarded": True}
+    assert tool("decline_action").fn(key) == {"discarded": False}
+    with pytest.raises(ToolError, match="expired or unknown"):
+        tool("confirm_action").fn(key)
+    assert requests == []
