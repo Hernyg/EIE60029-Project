@@ -246,8 +246,20 @@ and production acceptance still need affected-owner review under EIE-52.
 The [classroom application preview](preview/classroom-applications.html) uses the
 existing plain HTML, CSS and JavaScript stack and the M2 room picker. It shows the
 application form, overview, details and decision history. Only active rooms offering
-`whole_room` booking appear in the picker. The form validates the selected room,
-start/end times and purpose before making a request.
+`whole_room` booking appear in the picker. The create and edit forms share
+Asia/Shanghai validation: a keyboard-accessible date grid disables past and
+weekly closed dates from D catalogue `opening_hours`. A separate typed
+`YYYY-MM-DDTHH:mm` field remains available for manual entry; M2 converts the
+existing D classroom page inputs at mount so it uses the same single calendar.
+The calendar time list offers individual minutes within opening intervals, omitting
+closed gaps; manually entered times receive the same interval validation.
+Field messages flag
+elapsed times, closed intervals, invalid ordering and missing purpose. The
+submit control stays disabled until the room metadata and values are valid.
+The entire interval is checked against D opening hours; typed values are
+rechecked, and M2 independently validates and authorizes the request. The
+calendar does not infer holiday closures from the approval working-day calendar.
+No extra M2 advance-notice limit is configured.
 
 For a complete **synthetic teacher preview**, run `python3 -m http.server 8765`
 from `Project/m2-classrooms` and open

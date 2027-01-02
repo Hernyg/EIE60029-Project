@@ -107,7 +107,7 @@ export function applicationPayloadFromValues(values, original = null) {
   const purpose = String(values.get("purpose") || "").trim();
   const startInput = String(values.get("starts_at") || "");
   const endInput = String(values.get("ends_at") || "");
-  // datetime-local has minute precision. Preserve the exact stored instant when
+  // The displayed edit value has minute precision. Preserve the exact stored instant when
   // a teacher leaves a prefilled edit field unchanged.
   const startsAt = original && startInput === campusDateTimeInput(original.starts_at)
     ? original.starts_at : campusTimeToIso(startInput);
@@ -124,6 +124,323 @@ export function applicationPayloadFromValues(values, original = null) {
   if (!purpose) throw invalid("purpose", "Describe the purpose of the booking.");
 
   return { room_id: roomId, starts_at: startsAt, ends_at: endsAt, purpose };
+}
+
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
+function validRoomHours(room) {
+  if (!room?.active || !room.booking_modes?.includes("whole_room")
+    || room.time_zone !== CAMPUS_TIME_ZONE || !room.opening_hours
+    || typeof room.opening_hours !== "object") return false;
+  return Object.values(room.opening_hours).every((intervals) => Array.isArray(intervals)
+    && intervals.every((interval) => interval && typeof interval.opens === "string"
+      && typeof interval.closes === "string"
+      && /^([01]\d|2[0-3]):[0-5]\d$/.test(interval.opens)
+      && /^([01]\d|2[0-3]):[0-5]\d$/.test(interval.closes)
+      && interval.opens < interval.closes));
+}
+
+function roomCoversInterval(startsAt, endsAt, room) {
+  let cursor = Date.parse(startsAt);
+  const end = Date.parse(endsAt);
+  if (!Number.isFinite(cursor) || !Number.isFinite(end)) return false;
+  // Move only through touching intervals; a closed gap invalidates the request.
+  while (cursor < end) {
+    const wall = campusDateTimeInput(cursor);
+    const date = wall.slice(0, 10);
+    const minute = wall.slice(11, 16);
+    const day = WEEKDAYS[new Date(`${date}T12:00:00+08:00`).getUTCDay()];
+    const covering = (room.opening_hours[day] || [])
+      .filter(({ opens, closes }) => opens <= minute && minute < closes)
+      .map(({ closes }) => Date.parse(`${date}T${closes}:00+08:00`));
+    if (!covering.length) return false;
+    cursor = Math.max(...covering);
+  }
+  return true;
+}
+
+export function validateBookingSelection(values, room, now = Date.now(), original = null) {
+  const errors = {};
+  const roomId = String(values.get("room_id") || "");
+  const startInput = String(values.get("starts_at") || "");
+  const endInput = String(values.get("ends_at") || "");
+  const purpose = String(values.get("purpose") || "").trim();
+  if (!roomId) errors.room_id = "Choose a classroom.";
+  else if (!room || room.id !== roomId || !validRoomHours(room)) {
+    errors.room_id = "Room availability is unavailable. Reload the catalogue.";
+  }
+  const unchangedTimeAndRoom = Boolean(original && roomId === original.room_id
+    && startInput === campusDateTimeInput(original.starts_at)
+    && endInput === campusDateTimeInput(original.ends_at));
+  const start = original && startInput === campusDateTimeInput(original.starts_at)
+    ? original.starts_at : campusTimeToIso(startInput);
+  const end = original && endInput === campusDateTimeInput(original.ends_at)
+    ? original.ends_at : campusTimeToIso(endInput);
+  if (!start) errors.starts_at = "Enter a valid start date and time.";
+  else if (!unchangedTimeAndRoom && Date.parse(start) <= now) {
+    errors.starts_at = "Choose a future start time.";
+  }
+  if (!end) errors.ends_at = "Enter a valid end date and time.";
+  else if (start && Date.parse(end) <= Date.parse(start)) errors.ends_at = "End time must be after start time.";
+  if (!unchangedTimeAndRoom && !errors.room_id && start && end && !errors.starts_at && !errors.ends_at
+    && !roomCoversInterval(start, end, room)) {
+    errors.ends_at = "The classroom is closed during the requested interval.";
+    if (!roomCoversInterval(start, new Date(Date.parse(start) + 1).toISOString(), room)) {
+      errors.starts_at = "The classroom is closed at the selected start time.";
+    }
+  }
+  if (!purpose) errors.purpose = "Describe the purpose of the booking.";
+  return errors;
+}
+
+export function roomDateAvailable(date, room, now = Date.now()) {
+  if (!validRoomHours(room) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const midnight = Date.parse(`${date}T00:00:00+08:00`);
+  if (!Number.isFinite(midnight) || campusDateTimeInput(midnight).slice(0, 10) !== date) return false;
+  const weekday = WEEKDAYS[new Date(`${date}T12:00:00+08:00`).getUTCDay()];
+  return (room.opening_hours[weekday] || []).some(({ closes }) =>
+    Date.parse(`${date}T${closes}:00+08:00`) > now);
+}
+
+export function roomEndDateAvailable(date, room, start, now = Date.now()) {
+  if (!start || !roomDateAvailable(date, room, now) || Date.parse(start) <= now) return false;
+  const startDate = campusDateTimeInput(start).slice(0, 10);
+  if (date < startDate) return false;
+  const weekday = WEEKDAYS[new Date(`${date}T12:00:00+08:00`).getUTCDay()];
+  return (room.opening_hours[weekday] || []).some(({ closes }) => {
+    const end = Date.parse(`${date}T${closes}:00+08:00`);
+    return end > Date.parse(start) && roomCoversInterval(start, new Date(end).toISOString(), room);
+  });
+}
+
+export function attachBookingValidation(form, picker, submit, { original = null, canSubmit = true } = {}) {
+  const fields = ["room_id", "starts_at", "ends_at", "purpose"];
+  const errors = new Map();
+  for (const name of fields) {
+    const input = form.elements.namedItem(name);
+    const message = form.ownerDocument.createElement("span");
+    message.className = "field-error";
+    message.id = `${form.id || "application"}-${name}-error`;
+    message.hidden = true;
+    message.setAttribute("aria-live", "polite");
+    input.setAttribute("aria-describedby", message.id);
+    input.parentElement.append(message);
+    errors.set(name, message);
+  }
+  const calendars = [];
+  for (const name of ["starts_at", "ends_at"]) {
+    const input = form.elements.namedItem(name);
+    // D still serves datetime-local markup; use one M2 date picker in both pages.
+    input.type = "text";
+    input.placeholder = "YYYY-MM-DDTHH:mm";
+    input.autocomplete = "off";
+    const doc = form.ownerDocument;
+    const wrapper = doc.createElement("div");
+    wrapper.className = "availability-calendar";
+    const toggle = doc.createElement("button");
+    toggle.type = "button";
+    toggle.className = "secondary";
+    toggle.textContent = `Choose available ${name === "starts_at" ? "start" : "end"} date`;
+    toggle.setAttribute("aria-expanded", "false");
+    const panel = doc.createElement("div");
+    panel.hidden = true;
+    panel.setAttribute("role", "group");
+    const nav = doc.createElement("div");
+    nav.className = "calendar-navigation";
+    const prev = doc.createElement("button");
+    prev.type = "button";
+    prev.textContent = "Previous month";
+    const title = doc.createElement("strong");
+    title.setAttribute("aria-live", "polite");
+    const next = doc.createElement("button");
+    next.type = "button";
+    next.textContent = "Next month";
+    nav.append(prev, title, next);
+    const grid = doc.createElement("div");
+    grid.className = "calendar-grid";
+    const timeLabel = doc.createElement("label");
+    timeLabel.textContent = "Time (Shanghai time)";
+    const time = doc.createElement("select");
+    time.className = "time-choice";
+    timeLabel.append(time);
+    const hint = doc.createElement("p");
+    hint.className = "time-hint";
+    hint.textContent = "Closed dates are unavailable. Choose a date and time; the field above also accepts typing.";
+    panel.append(nav, grid, timeLabel, hint);
+    wrapper.append(toggle, panel);
+    const label = input.parentElement;
+    const field = doc.createElement("div");
+    field.className = "date-time-field";
+    label.replaceWith(field);
+    field.append(label, wrapper);
+    let month = (input.value || campusDateTimeInput(Date.now())).slice(0, 7);
+    let selectedDate = input.value.slice(0, 10);
+    let timeOptionsKey = null;
+    function effectiveStart() {
+      const value = form.elements.namedItem("starts_at").value;
+      return original && value === campusDateTimeInput(original.starts_at)
+        ? original.starts_at : campusTimeToIso(value);
+    }
+    function render() {
+      const room = picker.getRoom();
+      const start = name === "ends_at" ? effectiveStart() : null;
+      hint.textContent = name === "ends_at" && !start
+        ? "Choose a start date and time first. The end must be later."
+        : "Closed dates are unavailable. Choose a date and time; the field above also accepts typing.";
+      const day = selectedDate && WEEKDAYS[new Date(`${selectedDate}T12:00:00+08:00`).getUTCDay()];
+      const intervals = room?.opening_hours?.[day] || [];
+      time.disabled = !selectedDate || (name === "ends_at"
+        ? !roomEndDateAvailable(selectedDate, room, start)
+        : !roomDateAvailable(selectedDate, room));
+      const optionsKey = JSON.stringify([room?.id, intervals, selectedDate, start,
+        time.disabled, Math.floor(Date.now() / 60_000)]);
+      if (optionsKey !== timeOptionsKey) {
+        timeOptionsKey = optionsKey;
+        const previous = input.value.slice(0, 10) === selectedDate
+          ? input.value.slice(11, 16) : time.value;
+        const placeholder = doc.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "Choose a time";
+        time.replaceChildren(placeholder);
+        if (!time.disabled) {
+          const minutes = new Set();
+          for (const { opens, closes } of intervals) {
+            const first = Number(opens.slice(0, 2)) * 60 + Number(opens.slice(3));
+            const last = Number(closes.slice(0, 2)) * 60 + Number(closes.slice(3));
+            for (let minute = first; minute < last + Number(name === "ends_at"); minute += 1) {
+              const value = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+              const instant = Date.parse(`${selectedDate}T${value}:00+08:00`);
+              if (name === "starts_at" ? instant <= Date.now()
+                : instant <= Date.parse(start) || !roomCoversInterval(start, new Date(instant).toISOString(), room)) continue;
+              minutes.add(value);
+            }
+          }
+          for (const value of [...minutes].sort()) {
+            const option = doc.createElement("option");
+            option.value = value;
+            option.textContent = value;
+            time.append(option);
+          }
+        }
+        if (previous && ![...time.options].some((option) => option.value === previous)) {
+          const unavailable = doc.createElement("option");
+          unavailable.value = previous;
+          unavailable.textContent = `${previous} (unavailable)`;
+          unavailable.disabled = true;
+          time.append(unavailable);
+        }
+        time.value = previous || "";
+      }
+      title.textContent = new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" })
+        .format(new Date(`${month}-01T12:00:00Z`));
+      panel.setAttribute("aria-label", `${title.textContent} available dates`);
+      grid.replaceChildren();
+      for (const dayName of ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) {
+        const heading = doc.createElement("span");
+        heading.textContent = dayName;
+        heading.className = "calendar-weekday";
+        grid.append(heading);
+      }
+      const first = new Date(`${month}-01T12:00:00Z`);
+      for (let gap = 0; gap < (first.getUTCDay() + 6) % 7; gap += 1) {
+        const empty = doc.createElement("span");
+        empty.setAttribute("aria-hidden", "true");
+        grid.append(empty);
+      }
+      const count = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+      for (let day = 1; day <= count; day += 1) {
+        const date = `${month}-${String(day).padStart(2, "0")}`;
+        const button = doc.createElement("button");
+        button.type = "button";
+        button.textContent = String(day);
+        button.setAttribute("aria-label", date);
+        button.dataset.date = date;
+        button.setAttribute("aria-pressed", String(selectedDate === date));
+        button.disabled = name === "ends_at"
+          ? !roomEndDateAvailable(date, room, start)
+          : !roomDateAvailable(date, room);
+        button.addEventListener("click", () => {
+          selectedDate = date;
+          if (time.value) {
+            input.value = `${date}T${time.value}`;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          render();
+          time.focus();
+        });
+        grid.append(button);
+      }
+    }
+    toggle.addEventListener("click", () => {
+      const closing = !panel.hidden;
+      panel.hidden = closing;
+      toggle.setAttribute("aria-expanded", String(!closing));
+      if (closing && panel.contains(doc.activeElement)) toggle.focus();
+      if (!closing) render();
+    });
+    panel.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        panel.hidden = true;
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.focus();
+      }
+    });
+    grid.addEventListener("keydown", (event) => {
+      const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
+      if (!delta || !doc.activeElement?.dataset?.date) return;
+      event.preventDefault();
+      const buttons = [...grid.querySelectorAll("button[data-date]")];
+      let index = buttons.indexOf(doc.activeElement) + delta;
+      while (index >= 0 && index < buttons.length && buttons[index].disabled) index += delta;
+      buttons[index]?.focus();
+    });
+    for (const [button, amount] of [[prev, -1], [next, 1]]) button.addEventListener("click", () => {
+      const current = new Date(`${month}-01T12:00:00Z`);
+      current.setUTCMonth(current.getUTCMonth() + amount);
+      month = current.toISOString().slice(0, 7);
+      render();
+    });
+    time.addEventListener("input", () => {
+      if (!selectedDate) return;
+      input.value = `${selectedDate}T${time.value}`;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    input.addEventListener("input", () => {
+      selectedDate = input.value.slice(0, 10);
+      if (campusTimeToIso(input.value)) month = selectedDate.slice(0, 7);
+      time.value = input.value.slice(11, 16);
+      if (!panel.hidden) render();
+    });
+    form.addEventListener("reset", () => queueMicrotask(() => {
+      selectedDate = input.value.slice(0, 10);
+      time.value = input.value.slice(11, 16);
+      month = (input.value || campusDateTimeInput(Date.now())).slice(0, 7);
+      render();
+      validate();
+    }));
+    calendars.push(render);
+  }
+  let pending = false;
+  function validate() {
+    for (const render of calendars) render();
+    const problems = validateBookingSelection(new FormData(form), picker.getRoom(), Date.now(), original);
+    for (const name of fields) {
+      const input = form.elements.namedItem(name);
+      const message = errors.get(name);
+      message.textContent = problems[name] || "";
+      message.hidden = !problems[name];
+      input.setAttribute("aria-invalid", problems[name] ? "true" : "false");
+    }
+    submit.disabled = !canSubmit || pending || Object.keys(problems).length > 0;
+    return problems;
+  }
+  for (const name of fields) {
+    const input = form.elements.namedItem(name);
+    input.addEventListener("input", validate);
+    input.addEventListener("change", validate);
+  }
+  validate();
+  return { validate, setPending(value) { pending = value; validate(); } };
 }
 
 export function applicationPayload(form) {
@@ -265,9 +582,12 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
   const activeOperations = new Set();
 
   const catalogue = roomRequest || (() => Promise.reject(new Error("Catalogue connection unavailable")));
-  const roomPicker = mountRoomPicker(root.querySelector("#room-picker"), catalogue);
+  let createValidation = null;
+  const roomPicker = mountRoomPicker(root.querySelector("#room-picker"), catalogue, {
+    onChange: () => createValidation?.validate(),
+  });
   const client = request ? applicationClient(request) : null;
-  submit.disabled = !client;
+  createValidation = attachBookingValidation(form, roomPicker, submit, { canSubmit: Boolean(client) });
   more.hidden = true;
 
   function showError(target, error) {
@@ -440,9 +760,10 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
         const editForm = document.createElement("form");
         editForm.className = "application-edit-form";
         const roomContainer = document.createElement("div");
+        let editValidation = null;
         const picker = mountRoomPicker(roomContainer, roomRequest || (() => Promise.reject(
           new Error("Catalogue connection unavailable")
-        )));
+        )), { onChange: () => editValidation?.validate() });
         const times = document.createElement("div");
         times.className = "time-fields";
         for (const [name, caption, value] of [
@@ -452,7 +773,9 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
           const label = document.createElement("label");
           label.textContent = caption;
           const input = document.createElement("input");
-          input.type = "datetime-local";
+          input.type = "text";
+          input.placeholder = "YYYY-MM-DDTHH:mm";
+          input.autocomplete = "off";
           input.name = name;
           input.required = true;
           input.value = campusDateTimeInput(value);
@@ -483,14 +806,15 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
         cancel.addEventListener("click", renderActions);
         editForm.append(roomContainer, times, purposeLabel, hint, editNotice, save, cancel);
         actions.replaceChildren(editForm);
+        editValidation = attachBookingValidation(editForm, picker, save, { original: application });
         picker.ready.then(() => {
           if (currentDetail !== selectedDetail) return;
           picker.selectRoom(application.room_id);
-          save.disabled = false;
+          editValidation.validate();
         });
         editForm.addEventListener("submit", async (event) => {
           event.preventDefault();
-          if (save.disabled || activeOperations.has(id)) return;
+          if (activeOperations.has(id) || Object.keys(editValidation.validate()).length) return;
           let payload;
           try {
             payload = applicationPayloadFromValues(new FormData(editForm), application);
@@ -594,7 +918,8 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!client || submit.disabled) return;
+    const problems = createValidation.validate();
+    if (!client || submit.disabled || Object.keys(problems).length) return;
     notice.hidden = true;
     let payload;
     try {
@@ -604,7 +929,7 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
       form.elements.namedItem(error.field)?.focus();
       return;
     }
-    submit.disabled = true;
+    createValidation.setPending(true);
     try {
       const created = await client.create(payload);
       form.reset();
@@ -617,7 +942,7 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
     } catch (error) {
       showError(notice, error);
     } finally {
-      submit.disabled = false;
+      createValidation.setPending(false);
     }
   });
 

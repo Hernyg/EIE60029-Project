@@ -97,3 +97,35 @@ test("explains that later catalogue pages may contain classroom choices", async 
   assert.match(root.children[1].textContent, /Load more rooms/);
   assert.equal(root.children[2].hidden, false);
 });
+
+test("exposes authoritative room hours and rechecks on room selection or catalogue failure", async () => {
+  const root = element();
+  const changes = [];
+  const hours = { monday: [{ opens: "09:00", closes: "17:00" }] };
+  const picker = mountRoomPicker(root, async () => response({ items: [{ ...room("room-a", "101"), time_zone: "Asia/Shanghai", opening_hours: hours }], total: 1 }), {
+    onChange: (selected) => changes.push(selected),
+  });
+  await picker.ready;
+  picker.selectRoom("room-a");
+  assert.deepEqual(picker.getRoom().opening_hours, hours);
+  assert.equal(changes.at(-1).id, "room-a");
+  picker.selectRoom("missing-room");
+  assert.equal(picker.getRoom(), null);
+  assert.equal(changes.at(-1), null);
+});
+
+test("a later catalogue failure invalidates previously loaded room validation data", async () => {
+  const root = element();
+  let requests = 0;
+  const picker = mountRoomPicker(root, async () => {
+    requests += 1;
+    return requests === 1
+      ? response({ items: [{ ...room("room-a", "101"), time_zone: "Asia/Shanghai", opening_hours: { monday: [{ opens: "09:00", closes: "17:00" }] } }], total: 2 })
+      : response({}, 503);
+  });
+  await picker.ready;
+  picker.selectRoom("room-a");
+  assert.equal(picker.getRoom()?.id, "room-a");
+  await root.children[2].onclick();
+  assert.equal(picker.getRoom(), null);
+});

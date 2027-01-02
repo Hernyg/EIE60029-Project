@@ -2,7 +2,7 @@
  * Mount in a dedicated container inside the M2 form. The form receives the
  * catalogue ID as room_id. The caller owns form submission and validation.
  */
-export function mountRoomPicker(container, request = globalThis.fetch.bind(globalThis), { initialRoom } = {}) {
+export function mountRoomPicker(container, request = globalThis.fetch.bind(globalThis), { initialRoom, onChange = () => {} } = {}) {
   const document = container.ownerDocument;
   const label = document.createElement("label");
   const select = document.createElement("select");
@@ -33,12 +33,17 @@ export function mountRoomPicker(container, request = globalThis.fetch.bind(globa
 
   let offset = 0;
   const roomIds = new Set();
+  const rooms = new Map();
+  let catalogueAvailable = false;
+  select.onchange = () => onChange(rooms.get(select.value) || null);
 
   function stop(message) {
+    catalogueAvailable = false;
     select.replaceChildren(placeholder);
     select.disabled = true;
     more.hidden = true;
     status.textContent = message;
+    onChange(null);
   }
 
   async function loadPage() {
@@ -68,8 +73,10 @@ export function mountRoomPicker(container, request = globalThis.fetch.bind(globa
         option.textContent = `${room.building} ${room.number} — ${room.name}`;
         if (option !== current) select.append(option);
         roomIds.add(room.id);
+        rooms.set(room.id, room);
       }
       offset += items.length;
+      catalogueAvailable = true;
       select.disabled = roomIds.size === 0;
       status.textContent = select.disabled
         ? offset < total
@@ -78,10 +85,13 @@ export function mountRoomPicker(container, request = globalThis.fetch.bind(globa
         : "";
       more.textContent = "Load more rooms";
       more.hidden = items.length === 0 || offset >= total;
+      onChange(rooms.get(select.value) || null);
     } catch {
+      catalogueAvailable = false;
       status.textContent = "Rooms could not be loaded. Try again.";
       more.textContent = "Retry";
       more.hidden = false;
+      onChange(null);
     } finally {
       more.disabled = false;
     }
@@ -98,6 +108,7 @@ export function mountRoomPicker(container, request = globalThis.fetch.bind(globa
     }
     select.disabled = false;
     select.value = roomId;
+    onChange(rooms.get(roomId) || null);
   }
-  return { select, ready: loadPage(), selectRoom };
+  return { select, ready: loadPage(), selectRoom, getRoom: () => catalogueAvailable ? rooms.get(select.value) || null : null };
 }
