@@ -94,7 +94,7 @@ def test_calendar_validity_room_changes_and_keyboard(preview):
             if sunday.month != day.month:
                 start.get_by_role("button", name="Next month").click()
             assert start.get_by_role("button", name=sunday.isoformat()).is_disabled()
-            start.locator('[role="group"]').press("Escape")
+            start.get_by_role("button", name="Next month").press("Escape")
             toggle = start.get_by_role("button", name="Choose available start date")
             assert toggle.get_attribute("aria-expanded") == "false"
             assert toggle.evaluate("element => element === document.activeElement")
