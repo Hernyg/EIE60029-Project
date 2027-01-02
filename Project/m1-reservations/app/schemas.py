@@ -37,9 +37,18 @@ class Ban(BaseModel):
     marks_in_window: int
 
 
+class Allowance(BaseModel):
+    used_minutes: int
+    upcoming_minutes: int
+    busiest_minutes: int
+    limit_minutes: int
+    window_hours: int
+
+
 class Standing(BaseModel):
     violations_in_window: int
     ban: Ban | None
+    allowance: Allowance
 
 
 class Booking(BaseModel):

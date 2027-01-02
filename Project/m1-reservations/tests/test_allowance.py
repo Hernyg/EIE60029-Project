@@ -278,3 +278,55 @@ def test_the_allowance_is_checked_before_the_seat(api, client, clock, a4):
     book(api, at(3, 16), at(3, 17), who="student2")  # SEAT is taken
     response = api.book("student", SEAT, at(3, 16), at(3, 17), 409)
     assert error_code(response) == "ALLOWANCE_EXCEEDED"
+
+
+# ---- what a student sees of their allowance (EIE-76, P-13) --------------------------------
+
+
+def allowance(client, who="student"):
+    response = client.get("/api/v1/me/standing", headers=user(who))
+    assert response.status_code == 200, response.text
+    return response.json()["allowance"]
+
+
+def test_standing_shows_time_used_and_time_booked_ahead(api, client, clock, a3):
+    clock.set(at(3, 9))  # checked in 08:00-12:00, and 13:00-17:00 booked
+    assert allowance(client) == {
+        "used_minutes": 60,
+        "upcoming_minutes": 180 + 240,
+        "busiest_minutes": 240 + 240,  # one 24 hours from 08:00 holds both
+        "limit_minutes": 480,
+        "window_hours": 24,
+    }
+    clock.set(at(3, 10))
+    checkout(client, a3)  # the unused 10:00-12:00 is returned
+    assert allowance(client)["used_minutes"] == 120
+    assert allowance(client)["upcoming_minutes"] == 240
+
+
+def test_standing_counts_only_the_last_24_hours(client, clock, a4):
+    clock.set(at(4, 9))  # 08:00-16:00 yesterday was used; 09:00-16:00 is within 24 hours
+    assert allowance(client)["used_minutes"] == 420
+    assert allowance(client)["upcoming_minutes"] == 0
+    clock.set(at(4, 16))
+    assert allowance(client)["used_minutes"] == 0
+
+
+def test_standing_shows_only_the_students_own_allowance(client, a4):
+    assert allowance(client, "student2")["used_minutes"] == 0
+
+
+def test_standing_reports_the_busiest_24_hours_not_the_sum_of_bookings(api, client):
+    """EIE-76 review: the limit is per rolling 24 hours, so two 4-hour bookings a day apart
+    total 8 hours but never share a 24-hour window with more than 4 hours of seat time."""
+    book(api, at(3, 13), at(3, 17))
+    book(api, at(4, 13), at(4, 17), seat=SEAT_B)
+    standing = allowance(client)
+    assert standing["upcoming_minutes"] == 480
+    assert standing["busiest_minutes"] == 240
+    book(api, at(4, 9), at(4, 12), seat=SEAT_C, who="student2")  # unrelated student
+    assert allowance(client)["busiest_minutes"] == 240
+
+
+def test_standing_busiest_is_zero_with_no_charged_time(client):
+    assert allowance(client)["busiest_minutes"] == 0
