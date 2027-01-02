@@ -9,11 +9,9 @@ Sources, all checked on 21 December 2026:
   Public holidays follow the university office's notices (以学校办通知为准).
 - State Council notice on the 2027 holidays (国办发明电〔2026〕10号), 2026-11-05:
   https://www.gov.cn/zhengce/content/202611/content_7085101.htm
-- Fudan HR office hours (人事处办公时间), Monday-Friday 08:00-11:30 and 13:30-17:00:
-  https://hr.fudan.edu.cn/_t261/main.htm
 
-Team decisions (Javid, 21 December 2026): office hours as above on every working day; the
-winter break between the semesters is closed, including the Sunday 31 January make-up day.
+EIE-71/EIE-74: count 24 elapsed hours per stage, pausing on closed dates.
+The winter closure takes precedence over make-up days within the break.
 Dates outside the covered range are left out, so M2 refuses to start a stage it cannot time.
 """
 
@@ -21,10 +19,8 @@ import json
 from datetime import date, timedelta
 from pathlib import Path
 
-REVISION = "fudan-2026-2027-r1"
+REVISION = "fudan-2026-2027-r2"
 FIRST, LAST = date(2026, 12, 1), date(2027, 6, 26)  # coverage ends with the second semester
-SESSIONS = (("08:00", "11:30"), ("13:30", "17:00"))
-
 HOLIDAYS = {  # State Council 2027 notice, days off
     *(date(2027, 1, d) for d in range(1, 4)),  # New Year
     *(date(2027, 2, d) for d in range(5, 14)),  # Spring Festival
@@ -46,12 +42,13 @@ def build():
     days = {}
     day = FIRST
     while day <= LAST:
-        sessions = SESSIONS if is_working(day) else ()
-        days[day.isoformat()] = [
-            {"starts_at": f"{day}T{start}:00+08:00", "ends_at": f"{day}T{end}:00+08:00"}
-            for start, end in sessions
-        ]
-        day += timedelta(days=1)
+        tomorrow = day + timedelta(days=1)
+        days[day.isoformat()] = []
+        if is_working(day):
+            days[day.isoformat()].append(
+                {"starts_at": f"{day}T00:00:00+08:00", "ends_at": f"{tomorrow}T00:00:00+08:00"}
+            )
+        day = tomorrow
     return {"revision": REVISION, "days": days}
 
 

@@ -34,43 +34,44 @@ def test_every_covered_date_is_present_and_nothing_outside_the_range():
     assert snapshot().revision
 
 
-def test_a_working_day_has_the_two_office_sessions():
+def test_a_working_day_runs_until_the_next_midnight():
     assert [(i.starts_at, i.ends_at) for i in snapshot().days[date(2026, 12, 22)]] == [
-        (at(2026, 12, 22, 8), at(2026, 12, 22, 11, 30)),
-        (at(2026, 12, 22, 13, 30), at(2026, 12, 22, 17)),
+        (at(2026, 12, 22, 0), at(2026, 12, 23, 0)),
     ]
 
 
-def test_ordinary_week_takes_three_and_a_half_working_days():
-    # Tue 6 h, Wed 7 h, Thu 7 h, then 4 h on Fri: 08:00-11:30 and 13:30-14:00.
-    assert deadline(2026, 12, 22, 9) == at(2026, 12, 25, 14)
+def test_elapsed_time_pauses_only_on_closed_days():
+    assert deadline(2026, 12, 22, 9) == at(2026, 12, 23, 9)
+    assert deadline(2026, 12, 18, 15) == at(2026, 12, 21, 15)
+    assert deadline(2026, 12, 19, 15) == at(2026, 12, 22, 0)
 
 
 def test_weekday_holiday_is_closed():
     # Dragon Boat Festival, Wed 9 June 2027 (State Council notice 国办发明电〔2026〕10号).
     assert snapshot().days[date(2027, 6, 9)] == []
-    assert deadline(2027, 6, 7, 8) == at(2027, 6, 11, 11)
+    assert deadline(2027, 6, 8, 8) == at(2027, 6, 10, 8)
 
 
 def test_make_up_workday_is_open():
     # Sat 8 May 2027 is a working day after the Labour Day holiday.
     assert snapshot().days[date(2027, 5, 8)] != []
-    assert deadline(2027, 5, 6, 8) == at(2027, 5, 10, 11)
+    assert deadline(2027, 5, 7, 8) == at(2027, 5, 8, 8)
 
 
 def test_winter_break_is_closed_including_its_make_up_day():
     # Team decision: winter break 10 Jan - 13 Feb 2027 is closed, so Sun 31 Jan is too.
     for day in (date(2027, 1, 10), date(2027, 1, 31), date(2027, 2, 13)):
         assert snapshot().days[day] == []
-    # Fri 8 Jan gives 7 h; work resumes Sun 14 Feb (term start and make-up day).
-    assert deadline(2027, 1, 8, 8) == at(2027, 2, 16, 11)
+    # Fri 8 Jan gives 16 h; work resumes Sun 14 Feb (term start and make-up day).
+    assert deadline(2027, 1, 8, 8) == at(2027, 2, 14, 8)
+    assert deadline(2027, 2, 14, 15) == at(2027, 2, 15, 15)
 
 
 def test_new_year_holiday_is_closed():
     assert snapshot().days[date(2027, 1, 1)] == []
 
 
-@pytest.mark.parametrize("entered", [(2027, 6, 24, 8), (2026, 11, 30, 9)])
+@pytest.mark.parametrize("entered", [(2027, 6, 25, 8), (2026, 11, 30, 9)])
 def test_dates_outside_the_snapshot_fail_closed(entered):
     with pytest.raises(CalendarUnavailable):
         deadline(*entered)
