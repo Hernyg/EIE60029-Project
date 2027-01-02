@@ -34,18 +34,19 @@ and `/health/ready` to check PostgreSQL. To connect the producer services, use t
 Export `M2_D_BASE_URL` and `M2_M1_BASE_URL` if their addresses differ from
 `http://127.0.0.1:8000` and `http://127.0.0.1:8001`. Set `M2_M1_SERVICE_TOKEN`
 to the same value that M1 receives as `M1_M2_SERVICE_TOKEN`. For separate migration
-and runtime users, set `M2_MIGRATION_DATABASE_URL` and grant the runtime user schema
-usage, select/insert/update on `m2.applications`, insert on `m2.application_events`
-and usage on its ID sequence.
+and runtime users, set `M2_MIGRATION_DATABASE_URL` and provision roles before
+migrations using [the M2 provisioning script](../deploy/provision-m2.sql). It grants
+schema usage, `SELECT`/`INSERT`/`UPDATE` on M2 tables (including application events
+and repair coordination), and sequence usage to the runtime role.
 
-When running D from Herman's unmerged EIE-69 branch, set `M2_D_SERVICE_TOKEN`
+When running the merged D approval-policy service, set `M2_D_SERVICE_TOKEN`
 on the M2 server to the same secret D receives as `D_M2_SERVICE_TOKEN` (at least
 32 characters). M2 sends it only as `X-Service-Token` to D's approval-policy and
 approval-authority endpoints. Authority requests also forward the current user's
 D bearer session. Neither credential is stored in application records or sent to
 the browser. Without the token, M2 returns 503 for policy-dependent actions.
-Production use also requires D's same-origin browser relay, the approved working-day
-calendar provider and a production deadline calculator; the built-in elapsed-hour
+Production use also requires the approved working-day calendar snapshot and
+production deadline mode; the built-in elapsed-hour
 calculator is development-only. The `create_app(policy=...)` injection remains for
 isolated tests. A generic administrator role grants no approval privilege, and
 self-decisions are refused.
@@ -61,7 +62,7 @@ RFC 3339 start/end values with offsets.
 | `GET /api/v1/applications` | List own applications. `room_id` and `stage` together select an authorized approval queue, excluding the applicant's own submissions. Adding `include_completed=true` returns that room's history for the stage: applications, pending or completed, with a verified snapshot requiring that stage (same newest-first order; current authority is checked for every returned item, and a revoked approver gets 403). Supports `limit` and `offset`. |
 | `GET /api/v1/applications/{id}` | Read your own application, or any application (pending or completed) for which you hold a current assignment for one of its required stages. |
 | `PUT /api/v1/applications/{id}` | Applicant-only edit of a pending request: `room_id`, `starts_at`, `ends_at`, `purpose` and required `expected_version`. A room or time change restarts approval at stage 1 with the current policy and a new deadline; a purpose-only change keeps the stage and deadline. Refused (409) once a final approval attempt or terminal action exists. |
-| `GET /api/v1/applications/{id}/events` | Paginated history under the same read rule as details. |
+| `GET /api/v1/applications/{id}/events` | Paginated history under the same read rule as details. Edit events include `field_changes` (`before`/`after` for changed fields) only for the applicant; approvers receive `null`. Earlier events retain `null`. |
 | `POST /api/v1/applications/{id}/approve` | JSON with the expected `stage` (1 or 2). Final approval requires confirmation of the M1 restriction. |
 | `POST /api/v1/applications/{id}/reject` | JSON with expected `stage` and a nonblank `reason`. |
 | `POST /api/v1/applications/{id}/withdraw` | Applicant-only request for a pending application or an approved booking before it starts (`409 BOOKING_STARTED` from the start time). The current policy provider must explicitly permit it. |
@@ -76,7 +77,8 @@ When a DELETE response is lost, M2 checks M1's source-owned restriction status a
 accepts only a matching released record and reason. When release cannot be confirmed,
 the API exposes the requested terminal transition
 in `pending_action` and the worker retries it. The worker also expires pending
-stages after 24 hours. `M2_SWEEP_SECONDS` defaults to 60, and zero disables the
+stages at their stored deadlines, calculated by the configured deadline mode.
+`M2_SWEEP_SECONDS` defaults to 60, and zero disables the
 worker. `M2_TIMEOUT_ACTOR_ID` labels automatic actions in the local audit and M1 write.
 
 ### Lifecycle policy groundwork
@@ -89,34 +91,30 @@ workdays without assuming that weekends are always closed. The calculator is
 injected through `create_app(deadline_calculator=...)` and used when an
 application enters stage 1 or stage 2. An unavailable or invalid deadline
 returns `503 DEADLINE_UNAVAILABLE` and rolls back that stage entry. The default
-remains **24 elapsed hours for development only**; no D working calendar is
-configured and this default is not the approved production expiry policy.
-Herman has named D as the source of Fudan's official working-day calendar,
-including holidays and make-up days, and clarified 24 working hours per stage
-in Asia/Shanghai. The available D API and OpenAPI expose no calendar route.
-`WorkingCalendar.intervals_for(day)` is M2's fail-closed adapter boundary;
-no D URL, holiday list, weekday fallback or working-hours deployment setting
-has been invented. M2 needs Herman to publish:
-
-- A route and service authentication for authoritative calendar days or ranges,
-  with `Asia/Shanghai` dates, explicit working intervals (or an agreed
-  definition of hours counted on each working day), and an explicit closed-day
-  result distinct from missing data.
-- Coverage sufficient to calculate the entire 24-working-hour deadline,
-  including official holidays and make-up workdays; a source revision or
-  effective date and rules for calendar changes after a deadline is stored.
-- Failure, caching and retry semantics. An unavailable or incomplete answer
-  cannot be treated as an ordinary non-working day or as permission to expire.
+remains **24 elapsed hours for development only**. D provides a revisioned
+calendar endpoint, but an approved Fudan calendar snapshot is still required
+before production working-hour deadlines can be calculated.
+D serves the configured Fudan working-day calendar snapshot, including holidays
+and make-up days once its source is approved. M2 can use the implemented [D calendar endpoint](../contracts/d-approval-calendar.md)
+with the M2 service credential and `M2_DEADLINE_MODE=working_hours`. The
+default development mode continues to use elapsed time for local demos.
+Production still needs the approved source snapshot and correction process.
 
 Application versions are checked under a row lock for decisions and edits, and
 earlier decisions remain in append-only application events (`edited` or
-`edited_restarted`; old/new field values are not yet recorded). Approver read
+`edited_restarted`). Revision 0006 stores old/new room, time and purpose values
+only for fields changed by an edit, in the same transaction. Historical events
+remain `field_changes=null`; no values are reconstructed. The applicant can read
+their own field changes. Approvers may read event actions under their current
+assignment, but receive `field_changes=null` because superseded requests and
+purpose text may be sensitive. Any wider visibility or retention period needs
+affected-owner agreement. Approver read
 access is checked against D's live assignment on each request, so a revoked
 assignment removes access to the queue, details and history. Each transition
 re-reads the clock after the authority check; a stage that expired meanwhile is
-recorded as expired and does not advance or start a new deadline. Withdrawal still requires an
-explicit injected `RoomPolicy.can_withdraw` decision; the default policy fails
-closed. When an M1 release is uncertain, M2 retains
+recorded as expired and does not advance or start a new deadline. Withdrawal requires
+the configured `RoomPolicy.can_withdraw` check: the production D policy permits the
+applicant, while the unavailable default fails closed. When an M1 release is uncertain, M2 retains
 `pending_action=withdrawn` and retries the source-specific release before
 recording withdrawal as complete. An approved booking can be withdrawn only
 before its start time, re-checked after the policy call; an intent recorded before
@@ -155,9 +153,11 @@ still needs team agreement.
   cannot use these routes without an M3 service token and a coordination secret;
   cancellation additionally requires explicit M1 repair-release support. See the [M3 API](../contracts/m3-api.md)
   and [coordination proposal](../contracts/m2-m3-repair-coordination-proposal.md).
-- Decisions, attempts, and terminal transitions are audited locally. Shared D audit
-  ingestion and notification delivery are pending producer contracts.
-- The backend is served directly by M2. A D browser proxy for M2 has no public contract.
+- Decisions, attempts, and terminal transitions are audited locally. M2 does not yet
+  forward these events to D's shared audit and notification intake; delivery ownership
+  and event mapping need affected-owner review.
+- D serves authenticated teacher and approver pages and relays their allowlisted
+  application requests to M2. M2's own backend remains separately deployed.
 
 ### Repair coordination boundary
 
@@ -234,10 +234,11 @@ recording a release intent and completing a transition each advance the applicat
 version. New audit events carry the resulting version. Earlier events retain their original
 timestamps and ordering without an inferred revision.
 
-The room picker preview reads D's catalogue and supplies the selected room ID. The
-teacher application form exists, but its production D browser bridge remains outstanding.
-Editable fields, eligible stages and approval restart behavior still require team agreement
-under EIE-52.
+The room picker preview reads D's catalogue and supplies the selected room ID.
+D also serves authenticated teacher and approver pages through its same-origin M2
+relay. The teacher interface supports version-aware edits and withdrawal under
+the implemented pending/approved rules described above. Remaining policy exceptions
+and production acceptance still need affected-owner review under EIE-52.
 
 
 ## Classroom application interface
@@ -253,7 +254,8 @@ from `Project/m2-classrooms` and open
 `http://127.0.0.1:8765/preview/classroom-applications-demo.html`. It injects
 sample catalogue, application and history responses; no D or M2 service or
 credential is used. Reviewers can select a room, load the next room page,
-submit a request, open details, and load the next overview and history pages.
+submit a request, open details, edit or withdraw an eligible request, and load
+the next overview and history pages.
 The preview also supports `?scenario=empty`, `denied`, `service`,
 `detail-service`, `history-service`, `conflict`, `closed`, `rooms-empty`, and
 `rooms-denied` to reproduce empty, authorization, retry, conflict, closed-room
@@ -261,37 +263,20 @@ and catalogue states. Use `?scenario=race` to
 check rapid detail selection. These scenarios simulate API responses and do
 not verify production authentication, persistence or M1 restrictions.
 
-To view the preview on D's authenticated origin, start D using its local setup guide.
-From `Project/`, copy the M2 assets into the local D container:
-
-```sh
-docker compose cp m2-classrooms/app/room-picker.js d:/service/app/static/room-picker.js
-docker compose cp m2-classrooms/app/classroom-applications.js d:/service/app/static/classroom-applications.js
-docker compose cp m2-classrooms/preview/classroom-applications.html d:/service/app/static/classroom-applications.html
-docker compose cp m2-classrooms/preview/classroom-applications-preview.js d:/service/app/static/classroom-applications-preview.js
-docker compose cp m2-classrooms/preview/classroom-applications.css d:/service/app/static/classroom-applications.css
-```
-
-These are copied assets. After changing M2 JavaScript or CSS, copy the updated
-files again and hard-refresh the D-hosted preview; an older CSS copy can still
-show the previous error-colored submission notice.
-
-Sign in on D, then open
-[the application preview](http://127.0.0.1:8000/static/classroom-applications.html).
-D's `GET /api/v1/rooms` supplies room choices. The preview leaves submission and
-the overview disconnected because D currently has no classroom application bridge,
-and the D browser session cookie cannot be sent to M2's bearer-only API by this page.
-It does not request a token from the user or store a bearer credential.
+For real use, start D and M2 with [D's M2 relay configured](../d-shared/README.md#contracts-and-limits).
+Sign in on D as a teacher and open **Classrooms**. D serves the M2 browser
+assets, supplies room choices through its catalogue, and relays classroom
+requests using the authenticated session. The browser handles the shared
+session cookie and CSRF token. D adds the delegated bearer credential on
+the server.
 
 The reusable `mountClassroomApplications(root, { request, roomRequest })` controller
 accepts an authenticated `request(path, options)` function and calls M2's real
-create, list, detail and events endpoints, and exposes client calls for edit and
-withdrawal, and an approver room-history call. `roomRequest` calls D's room catalogue. Entered times are campus time
+create, list, detail, edit, withdrawal and events endpoints, and exposes
+an approver room-history call. `roomRequest` calls D's room catalogue. Entered times are campus time
 (Asia/Shanghai) whatever the device time zone, and displayed times are labelled
 Shanghai time.
-An approved D same-origin proxy can supply these functions after its contract exists.
-The controller handles 401, 403, 409, stale-version, 422 and 503 responses. It does
-not yet render withdrawal or editing controls.
+The controller handles 401, 403, 409, stale-version, 422 and 503 responses.
 It offers retry controls after failed overview, detail or history requests and
 shows room-specific validation messages when M2 supplies them.
 Run `node --test tests/room-picker.test.mjs tests/classroom-applications.test.mjs`
@@ -319,10 +304,10 @@ The preview injects synthetic applications and simulated API responses. It
 supports queue selection, stage 1 and stage 2 approval, and rejection with a
 reason. It uses no campus credentials and makes no live M2 or D requests. The reusable
 `mountApproverDashboard(root, { request, roomRequest })` accepts authenticated
-request functions once D provides its browser-to-M2 bridge. Without `request`,
-the queue and decision controls are disabled. D's current browser contract
-has no M2 proxy, and M2's default room-policy provider returns 503 until D's
-room approval policy and scoped assignments can be verified. The dashboard
+request functions. D supplies them through its same-origin relay on
+`/classrooms/approvals`. Without `request`, the queue and decision controls are
+disabled. M2's default room-policy provider still returns 503 when its D
+service credential or D's policy and authority service is unavailable. The dashboard
 does not infer authority from browser roles or expose a service token.
 
 Run `node --test tests/room-picker.test.mjs tests/classroom-applications.test.mjs tests/approver-dashboard.test.mjs`

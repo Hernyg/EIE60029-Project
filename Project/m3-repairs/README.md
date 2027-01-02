@@ -10,6 +10,7 @@ Implements the repair ticket workflow from [Notes/meetings/m3-repair-workflow-dr
 | --- | --- |
 | `app/workflow.py` | Transitions, guards, audit events, notification outbox, sweep |
 | `app/clients.py` | HTTP clients for D (identity, rooms) and M1 (restrictions). No other module's database or code is used |
+| `app/classroom_client.py` | Optional authenticated M2 classroom coordination over HTTP |
 | `app/main.py` | FastAPI routes under `/api/v1`. Start with `uvicorn app.main:create_app --factory` |
 | `migrations/` | Alembic, schema `m3` (tickets, ticket_events, notification_outbox) |
 | `seeds/demo.py` | Idempotent synthetic tickets (submitted, assigned, closed only) |
@@ -27,7 +28,7 @@ All endpoints need `Authorization: Bearer <D session token>`; M3 asks D `GET /ap
 | `POST /tickets/{id}/start` | T04 | assigned technician. Without `confirm_cancellations` + matching `conflict_token` it returns `409 CONFLICTS_REQUIRE_CONFIRMATION` listing affected bookings |
 | `POST /tickets/{id}/complete` | T05 | assigned technician |
 | `POST /tickets/{id}/accept`, `/reject` | T06, T08 | original requester only, before the deadline |
-| `POST /tickets/{id}/cancel` | T09 / T10 | requester before repair starts; administrator any time (reason required) |
+| `POST /tickets/{id}/cancel` | T09 / T10 | requester before repair starts; administrator with a reason, subject to the ticket state and confirmed M2 outcome |
 | `POST /tickets/{id}/rating`, `/followup` | rating, T11 | original requester |
 | `POST /maintenance/sweep` | T07 auto-accept, escalation, overrun | administrator (or `M3_SWEEP_SECONDS` background loop) |
 
@@ -47,6 +48,14 @@ Use the [shared setup](../README.md) from `Project/`. Rerun the initializer when
 Authenticate via [D's login API](../contracts/d-api.md) with the generated `D_SEED_PASSWORD`. `DEMO-DISPATCHER-001` can report and assign tickets. `DEMO-TECHNICIAN-001` can view tickets assigned to `user-technician`. The seeded assigned ticket is `rp-demo-2`. See the [cross-module smoke checks](../tests/README.md) for the D-to-M3 flow. Workflows that require room restrictions still need a running M1 service implementing the availability contract.
 
 ## Run the checks
+
+The live classroom cancellation path requires `M3_M2_BASE_URL` and
+`M3_M2_SERVICE_TOKEN`. Configure M2 with the same value as
+`M2_M3_SERVICE_TOKEN`, a separate `M2_COORDINATION_SECRET`, and
+`M2_M1_REPAIR_CANCEL_SUPPORTED=true` for the compatible M1 deployment.
+Omit the M3 settings to use manual classroom coordination. See the
+[M3 contract](../contracts/m3-api.md#classroom-conflicts-and-uncertain-starts)
+for recovery and abort behavior.
 
 Needs PostgreSQL reachable at `127.0.0.1:55432` (from `docker compose up -d db` in `Project/`, or the full stack), a generated `Project/.env` with `POSTGRES_PASSWORD`, and Python 3.13 with uv:
 

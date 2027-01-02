@@ -264,10 +264,8 @@ export function mountClassroomApplications(root, { request, roomRequest } = {}) 
   let selectedDetail = 0;
   const activeOperations = new Set();
 
-  const roomPicker = mountRoomPicker(
-    root.querySelector("#room-picker"),
-    roomRequest || (() => Promise.reject(new Error("Catalogue connection unavailable")))
-  );
+  const catalogue = roomRequest || (() => Promise.reject(new Error("Catalogue connection unavailable")));
+  const roomPicker = mountRoomPicker(root.querySelector("#room-picker"), catalogue);
   const client = request ? applicationClient(request) : null;
   submit.disabled = !client;
   more.hidden = true;

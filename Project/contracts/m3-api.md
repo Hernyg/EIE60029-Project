@@ -68,10 +68,10 @@ Ayman selected these defaults; all-team review is not claimed:
 
 ## Outstanding integration contracts
 
-### Classroom conflicts and uncertain starts — 20 November 2026
+### Classroom conflicts and uncertain starts
 
-M1 conflict preview also returns active `M2_APPROVAL` source records. M3 checks them
-before writing a repair restriction. If present, start returns 409
+M1 conflict preview also returns active `M2_APPROVAL` source records. When M2 coordination
+is disabled, M3 checks them before writing a repair restriction. If present, start returns 409
 `CLASSROOM_COORDINATION_REQUIRED`, with `error.details.classroom_reservations` and
 `room_protected: false`; no individual booking is cancelled and no repair is started.
 
@@ -87,13 +87,27 @@ idempotently releases/fences its M3 source, because an uncertain start may alrea
 created protection. Release failure leaves cancellation uncommitted and visible for retry.
 Unassigned/submitted ticket withdrawal still needs no availability write.
 
-Missing or malformed M1 preview data is unavailable, not evidence of no conflicts.
-The UI shows classroom reservation references/times and coordination guidance separately
-from individual-booking cancellation confirmation. There is no automatic classroom override.
+With M2 configured, the M3 protection fixes the repair scope before the classroom
+preview. M3 returns `409 CLASSROOM_CONFIRMATION_REQUIRED` with the current application
+references, versions, times and `classroom_conflict_token`. The assigned technician
+submits that token with `confirm_classroom_cancellations: true`. M3 keeps the separate
+confirmation for displaced individual seat bookings.
 
-The [M2–M3 proposal](m2-m3-repair-coordination-proposal.md) addresses initiation, waiting,
-source preservation, concurrent approvals, recovery, authorization and notification ownership
-for consumer review. The interim guard reads M1's active sources, not M2's application data.
+Before sending the cancellation, M3 persists the operation ID and exact classroom
+batch without the technician's credentials. A timeout, malformed response, missing
+status or pending status returns `409 CLASSROOM_CANCELLATION_PENDING` with the operation
+ID. The ticket stays assigned and abort is refused until the same operation is confirmed.
+An assigned technician may retry start to recover by service-only GET. If GET returns
+missing, only the original, still-assigned technician can resend the same command and ID.
+The reassigned technician can still recover a confirmed operation by GET. Aborting after
+confirmation releases the M3 source only. A definitive changed-batch rejection on the
+initial POST requires a fresh review.
+
+Missing or malformed M1 preview data is considered unavailable. M3 checks that M1 no
+longer reports an overlapping classroom source before recording the repair start.
+
+The [M2–M3 proposal](m2-m3-repair-coordination-proposal.md) provides the background
+for authorization, consistency and notification ownership.
 
 ### Remaining producer interfaces
 

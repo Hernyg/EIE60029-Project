@@ -988,6 +988,59 @@
         ],
         "title": "SeatRegistration",
         "type": "object"
+      },
+      "WorkingCalendar": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/WorkingInterval"
+              },
+              "type": "array"
+            },
+            "maxProperties": 3660,
+            "minProperties": 1,
+            "propertyNames": {
+              "format": "date"
+            },
+            "title": "Days",
+            "type": "object"
+          },
+          "revision": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "days"
+        ],
+        "title": "WorkingCalendar",
+        "type": "object"
+      },
+      "WorkingInterval": {
+        "additionalProperties": false,
+        "properties": {
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "starts_at",
+          "ends_at"
+        ],
+        "title": "WorkingInterval",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -2767,6 +2820,89 @@
           }
         ],
         "summary": "Set Seat Active"
+      }
+    },
+    "/api/v1/approval-calendar": {
+      "get": {
+        "operationId": "working_calendar_api_v1_approval_calendar_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkingCalendar"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResult"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ServiceToken": []
+          }
+        ],
+        "summary": "Working Calendar"
       }
     },
     "/api/v1/audit-events": {

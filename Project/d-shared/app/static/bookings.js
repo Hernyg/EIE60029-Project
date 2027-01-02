@@ -10,6 +10,7 @@ let me = null;
 let rooms = new Map();
 let pending = null; // The last booking request with an uncertain outcome.
 let rebooking = null;
+let banned = false; // set from M1 standing; M1 still enforces the ban
 
 const OUTLETS = { fixed: "Fixed outlet", power_track: "Power track", none: "No outlet" };
 const STATUSES = { upcoming: "Upcoming", checked_in: "Checked in", completed: "Completed", cancelled: "Cancelled", no_show: "No-show" };
@@ -31,6 +32,7 @@ const MESSAGES = {
   DEPARTMENT_UNKNOWN: "Your department is not recorded, so department rooms cannot be booked.",
   BOOKING_OVERLAP: "You already have a booking during that time.",
   ACTIVE_BOOKING_LIMIT: "You already hold 2 active bookings. Cancel one before booking another.",
+  ALLOWANCE_EXCEEDED: "This booking would take you over 8 hours of seat time in 24 hours. Choose a shorter or later time.",
   SEAT_UNAVAILABLE: "That seat is no longer available. Search again to see free seats.",
   SEAT_RESTRICTED: "The room is unavailable for that time.",
   CANCEL_WINDOW_CLOSED: "This booking can no longer be cancelled.",
@@ -40,6 +42,7 @@ const MESSAGES = {
   CHECK_IN_CLOSED: "Check-in closed 15 minutes after the start, so the seat was released.",
   NOT_CHECKED_IN: "Check in before checking out, or cancel the booking.",
   CHECK_IN_UNAVAILABLE: "Check-in is not available right now. Please try again shortly.",
+  BOOKING_BANNED: "You can't make new bookings while a no-show ban is active.",
   RESERVATIONS_UNAVAILABLE: "The booking service is temporarily unavailable. Please try again shortly.",
 };
 
@@ -153,7 +156,7 @@ function fillStarts() {
   if (starts.length === 0) option($("start"), "", "Closed").disabled = true;
   if (previous !== "" && starts.includes(Number(previous))) $("start").value = previous;
   $("start").disabled = starts.length === 0;
-  $("search").disabled = starts.length === 0;
+  $("search").disabled = starts.length === 0 || banned;
 }
 
 function selection() {
@@ -205,7 +208,7 @@ async function search() {
     $("results").hidden = true;
     showError(error.message);
   } finally {
-    $("search").disabled = $("start").disabled;
+    $("search").disabled = $("start").disabled || banned;
   }
 }
 
@@ -432,6 +435,23 @@ function cancelButton(booking) {
   return button;
 }
 
+// ---- no-show standing and bans (EIE-73, M1-R11, P-13) ------------------------------------
+async function loadStanding() {
+  const data = await api("/api/v1/reservations/me/standing");
+  const box = $("standing");
+  if (data.ban) {
+    const ends = new Date(data.ban.ends_at);
+    box.textContent = `You can't make new bookings until ${dayLabel(parts(ends).day)}, ${clock(ends)}, because of ${data.ban.marks_in_window} no-shows in 30 days. Your existing bookings are kept.`;
+    box.className = "standing banned";
+    $("search").disabled = true;
+  } else if (data.violations_in_window > 0) {
+    const n = data.violations_in_window;
+    box.textContent = `You have ${n} no-show${n === 1 ? "" : "s"} in the last 30 days. 3 no-shows lead to a 7-day booking ban, so check in or cancel in time.`;
+    box.className = "standing warning";
+  }
+  box.hidden = !data.ban && data.violations_in_window === 0;
+}
+
 // ---- administrators: today's room codes for the room displays (P-07 proposal) --------------
 async function showRoomCodes() {
   $("codes-panel").hidden = false;
@@ -598,7 +618,7 @@ async function start() {
     fillDays();
     fillStarts();
     for (const id of ["room", "day", "duration", "outlet"]) $(id).disabled = false;
-    await loadBookings();
+    await Promise.all([loadBookings(), loadStanding()]);
   } catch (error) {
     if (error.status !== 401) showError(error.message);
   }

@@ -5,6 +5,8 @@ WORKDIR /service
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev
 COPY app ./app
+COPY --from=classroom_assets /app/classroom-applications.js /app/approver-dashboard.js /app/room-picker.js ./classroom-ui/
+COPY --from=classroom_assets /preview/classroom-applications.css /preview/approver-dashboard.css ./classroom-ui/
 COPY migrations ./migrations
 COPY seeds ./seeds
 COPY alembic.ini ./

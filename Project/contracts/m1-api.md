@@ -53,7 +53,43 @@ Booking `status` values: `upcoming`, `checked_in`, `completed`, `cancelled`, `no
   - `409` `CHECK_IN_NOT_OPEN` (details: `opens_at`), `CHECK_IN_CLOSED`, `NOT_CHECKED_IN` (checkout before check-in), `INVALID_STATE`.
   - `403 PERMISSION_DENIED`; `404` `BOOKING_NOT_FOUND`, `ROOM_NOT_FOUND`; `503 CHECK_IN_UNAVAILABLE`.
 - **Timings:** `M1_CHECK_IN_OPENS_MINUTES` (10) and `M1_NO_SHOW_AFTER_MINUTES` (15) follow proposal P-06 and are pending team agreement.
-- **Not yet:** bans counting the recorded violations (M1-R11, EIE-73); the 480-minute allowance (M1-R12).
+
+## Allowance (EIE-75, M1-R12 proposal)
+
+A booking is accepted only if **every** 24-hour window holds at most **480 charged minutes** of the student's bookings, counting the new one. Windows are half-open, and there is no midnight reset: each charged minute counts for exactly 24 hours. The result depends on the booking's own time, not on when it is requested.
+
+| Booking | Charged |
+| --- | --- |
+| Upcoming or checked in | The whole booking |
+| Completed | Start to when it ended; an early checkout, or a restriction ending it, is rounded up to the minute |
+| No-show (also before the sweep records it) | Start to T+15 |
+| Cancelled by the student | Nothing before the start; after it, start to the cancellation, rounded up |
+| Cancelled by an M2 or M3 restriction | Nothing |
+
+- **Error:** `409 ALLOWANCE_EXCEEDED`, details `{window_starts_at, minutes_in_window, limit_minutes}`: the earliest 24-hour window with the highest total, in local time.
+- **Check order:** `BOOKING_BANNED` → validation → eligibility → `BOOKING_OVERLAP` → `ACTIVE_BOOKING_LIMIT` → `ALLOWANCE_EXCEEDED` → `SEAT_RESTRICTED` → `SEAT_UNAVAILABLE`.
+- **Concurrency:** checked under the per-student lock, so simultaneous requests can't exceed it together.
+- **Settings:** `M1_ALLOWANCE_MINUTES` (480) and `M1_ALLOWANCE_WINDOW_HOURS` (24).
+- **Open:** teacher exemptions (P-05) are undecided, so the allowance applies to everyone, as the two-active-booking limit does.
+
+## Bans (EIE-73)
+
+Each no-show is one violation mark. When a mark is recorded, M1 counts the student's marks in the rolling 30 days up to it:
+
+| Marks in the 30-day window | Ban on new bookings |
+| --- | --- |
+| 3 | 7 days (`level` 1) |
+| 6 | 14 days (`level` 2) |
+| 9, then every further 3 | 30 days (`level` 3 and up) |
+
+- **Start:** a ban starts at the triggering mark's time (T+15 of that booking) and ends exactly the given number of days later (half-open). Marks older than 30 days don't count, but an expiring mark never lifts an imposed ban.
+- **When:** marks are checked for bans by the sweep. A no-show recorded when someone books a seat or places a restriction in the room (see Attendance) is checked at the next sweep, within `M1_SWEEP_SECONDS`.
+- **Notification:** a `booking_ban` notification is queued with the reason, the mark count and the end date.
+- **Duplicates:** each ban is tied to the mark that triggered it, so sweeps that are retried, restarted or run concurrently can't add a ban or restart one.
+- **Enforcement:** `POST /bookings` returns `403 BOOKING_BANNED` (details: `ends_at`, `level`) **before any other rule**, as in the M1-R12 check order. An idempotent retry of a booking made before the ban still returns that booking. Existing bookings are kept.
+- **`GET /me/standing`** (student session): `{violations_in_window, ban}`, where `ban` is `null` or `{starts_at, ends_at, level, marks_in_window}`. This is P-13: students see their own marks and bans.
+- **Settings:** `M1_BAN_WINDOW_DAYS` (30) and `M1_BAN_DAYS_BY_MARKS` (`{"3":7,"6":14,"9":30}`).
+- **Assumptions pending review:** repeating 30-day bans past 9 marks; bans never overlap in practice, because a banned student can't book and holds at most 2 bookings made before the ban.
 
 ## M2 and M3 endpoints
 

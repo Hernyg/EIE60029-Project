@@ -101,6 +101,10 @@ async function showAccount() {
   $("account").hidden = false;
   $("repairs-link").hidden = me.password_change_required;
   $("bookings-link").hidden = me.password_change_required;
+  $("classrooms-link").hidden = me.password_change_required
+    || !me.permissions.includes("classroom.application.submit");
+  $("classroom-approvals-link").hidden = me.password_change_required
+    || !me.permissions.includes("classroom.approval.decide");
   $("rooms-panel").hidden = me.password_change_required;
   $("password-panel").hidden = !me.password_change_required;
   if (me.password_change_required) {

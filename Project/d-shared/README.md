@@ -80,6 +80,12 @@ uv run uvicorn app.main:application --host 127.0.0.1 --port 8000 --no-proxy-head
 
 ## Contracts and limits
 
+The authenticated teacher page at `/classrooms` and approver page at
+`/classrooms/approvals` use this relay. Compose builds D with the M2 browser assets
+as the `classroom_assets` named build context. The page requires a running M2
+service. For a direct D container build from `Project/`, use
+`docker build --build-context classroom_assets=./m2-classrooms ./d-shared`.
+
 The browser reaches M2 through D's same-origin relay at `/api/v1/classrooms/applications...`. Set `D_M2_BASE_URL` (default `http://127.0.0.1:8003`; Compose uses `http://m2:8003`). M2 calls the [room approval endpoints](../contracts/d-m2-approval-api.md) with `X-Service-Token`. D reads the secret from `D_M2_SERVICE_TOKEN`; Compose passes `M2_D_SERVICE_TOKEN` from `Project/.env`. Rerun `init_local.py` to add the key to an existing file. See [API contract](../contracts/d-api.md), [generated OpenAPI](../contracts/d-openapi.json), [requirements](../../Notes/requirements/d-login-room-listing.md) and [verification](../../Notes/evidence/eie-65-login-room-listing.md). After API changes run `uv run python -m scripts.export_contract`; its check detects stale exports. Consumers use HTTP and opaque IDs, not D implementation imports or database queries. Javid's consumer review and a teammate's independent setup trial remain human handoffs.
 
 Sessions have seven-day absolute expiry (`D_SESSION_SECONDS`). Current permissions and account status are checked on protected requests. The login throttle defaults to five attempts per client-IP/identifier and 30 per IP in a fixed 60-second window (`D_LOGIN_LIMIT`, `D_IP_LOGIN_LIMIT`, `D_LOGIN_WINDOW_SECONDS`). All attempts count. Temporary-password accounts cannot list rooms; their recovery UI is deferred.

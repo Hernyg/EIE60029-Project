@@ -1,0 +1,11 @@
+services:
+  d:
+    environment:
+      D_SMTP_CONFIG_FILE: /etc/campus/smtp.json
+    volumes:
+      - type: bind
+        source: ${CAMPUS_SMTP_CONFIG_PATH:?Set a private SMTP configuration path}
+        target: /etc/campus/smtp.json
+        read_only: true
+        bind:
+          create_host_path: false

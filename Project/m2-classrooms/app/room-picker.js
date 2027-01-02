@@ -2,7 +2,7 @@
  * Mount in a dedicated container inside the M2 form. The form receives the
  * catalogue ID as room_id. The caller owns form submission and validation.
  */
-export function mountRoomPicker(container, request = globalThis.fetch.bind(globalThis)) {
+export function mountRoomPicker(container, request = globalThis.fetch.bind(globalThis), { initialRoom } = {}) {
   const document = container.ownerDocument;
   const label = document.createElement("label");
   const select = document.createElement("select");
@@ -14,6 +14,13 @@ export function mountRoomPicker(container, request = globalThis.fetch.bind(globa
   placeholder.value = "";
   placeholder.textContent = "Choose a room";
   select.append(placeholder);
+  const current = initialRoom ? document.createElement("option") : null;
+  if (current) {
+    current.value = initialRoom;
+    current.textContent = initialRoom;
+    current.selected = true;
+    select.append(current);
+  }
   label.append("Room ", select);
 
   const status = document.createElement("div");
@@ -56,10 +63,10 @@ export function mountRoomPicker(container, request = globalThis.fetch.bind(globa
       for (const room of items) {
         if (!room.active || !room.booking_modes?.includes("whole_room")) continue;
         if (roomIds.has(room.id)) continue;
-        const option = document.createElement("option");
+        const option = current && current.value === room.id ? current : document.createElement("option");
         option.value = room.id;
         option.textContent = `${room.building} ${room.number} — ${room.name}`;
-        select.append(option);
+        if (option !== current) select.append(option);
         roomIds.add(room.id);
       }
       offset += items.length;
