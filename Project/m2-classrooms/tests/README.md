@@ -10,6 +10,18 @@ uv run pytest -q
 node --test tests/room-picker.test.mjs tests/classroom-applications.test.mjs tests/approver-dashboard.test.mjs
 ```
 
+The synthetic browser regression uses the existing Playwright dependency from D's
+locked development environment. It starts an ephemeral local preview server and
+uses no campus credentials or live reservations. From `Project/d-shared`, run:
+
+```sh
+uv run --locked pytest -q ../m2-classrooms/tests/test_browser_validation.py
+```
+
+If Chrome is installed but Playwright's bundled Chromium is unavailable, set
+`M2_PLAYWRIGHT_CHANNEL=chrome` for this command. The M2-only Python environment
+skips this optional browser test when Playwright is not installed.
+
 The default Python run includes the existing application-service tests. To include the
 FastAPI and PostgreSQL workflow checks, use a disposable M2 database. Those tests truncate
 the M2 tables during setup, so point them at a separate test database before running:

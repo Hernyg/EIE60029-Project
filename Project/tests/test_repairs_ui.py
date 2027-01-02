@@ -27,6 +27,45 @@ def log_in(page, origin, identifier, password):
     page.goto(f"{origin}/repairs")
 
 
+def test_ticket_details_close_manually_and_when_status_filter_excludes_ticket():
+    config = load_config()
+    origin = f"http://127.0.0.1:{config.get('D_PORT') or 8000}"
+    problem = f"Synthetic detail dismissal check {uuid4()}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        log_in(page, origin, "DEMO-DISPATCHER-001", config["D_SEED_PASSWORD"])
+        page.locator("#report-room").select_option("room-demo-101")
+        page.locator("#report-description").fill(problem)
+        page.get_by_role("button", name="Submit report").click()
+
+        panel = page.locator("#detail-panel")
+        view = page.get_by_role("row", name=problem).get_by_role("button", name="View")
+        status = page.get_by_label("Filter by status")
+        expect(panel).to_contain_text(problem)
+        panel.get_by_role("button", name="Close ticket details").click()
+        expect(panel).to_be_hidden()
+        expect(view).to_be_focused()
+
+        status.select_option("submitted")
+        view.click()
+        expect(panel).to_contain_text(problem)
+        status.select_option("assigned")
+        expect(view).to_have_count(0)
+        expect(panel).to_be_hidden()
+
+        status.select_option("submitted")
+        view.click()
+        page.get_by_label("Technician", exact=True).select_option(label="DEMO-TECHNICIAN-001")
+        page.get_by_role("button", name="Assign technician").click()
+        expect(page.locator("#notice")).to_contain_text("assigned to user-technician")
+        expect(panel).to_be_hidden()
+        status.select_option("assigned")
+        view.click()
+        expect(panel).to_contain_text("Assigned")
+        browser.close()
+
+
 def test_dispatcher_reports_and_assigns_then_technician_sees_ticket():
     config = load_config()
     origin = os.getenv("TEST_D_ORIGIN") or f"http://127.0.0.1:{config.get('D_PORT') or 8000}"

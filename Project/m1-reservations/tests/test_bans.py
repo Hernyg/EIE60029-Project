@@ -140,3 +140,29 @@ def test_other_students_are_not_affected(api, client, clock):
 
 def test_standing_is_only_for_signed_in_users(client):
     assert client.get("/api/v1/me/standing").status_code == 401
+
+
+def test_sweep_commits_ban_before_booking_takes_user_lock(
+    api, client, clock, owner, app, monkeypatch
+):
+    from app import bookings
+
+    for hour in (9, 11):
+        no_show(api, client, clock, at(3, hour))
+    clock.set(at(3, 12))
+    api.book("student", SEAT, at(3, 13), at(3, 14), 201)
+    clock.set(at(3, 13, 15))
+    original_lock = bookings.lock
+
+    def sweep_first(conn, kind, key):
+        if kind == bookings.LOCK_USER:
+            # Commit on the sweep's own connection after the early check.
+            clock.advance(seconds=1)
+            assert app.state.attendance.sweep()["bans"] == 1
+        original_lock(conn, kind, key)
+
+    monkeypatch.setattr(bookings, "lock", sweep_first)
+    refused = try_booking(api, clock)
+    assert refused.status_code == 403 and error_code(refused) == "BOOKING_BANNED"
+    with owner.connect() as conn:
+        assert conn.scalar(text("SELECT count(*) FROM m1.bookings")) == 3

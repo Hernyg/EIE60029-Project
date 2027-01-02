@@ -24,3 +24,18 @@ Run **uv run --locked python -m pytest -q** and **uv run --locked ruff check .**
 A live smoke passed with a new local PostgreSQL database and all four services from the delivery draft. It authenticated through D and used the actual MCP transport for M1 seat search, booking and history, M2 submission, status and withdrawal, and M3 reporting, status and cancellation. The smoke also checked that a missing-field request produced clarification and that preparation and replay did not create an extra booking.
 
 Validation used an MCP client with preselected tool calls. A live conversation in the team's chosen host and its production installation and invocation still need verification. DeepSeek Harness packaging depends on the team's host choice and plugin interface. See the [MCP server guide](https://modelcontextprotocol.io/docs/develop/build-server).
+
+## Live host acceptance (EIE-49)
+
+Use a synthetic account. Require an approval prompt on every **confirm_action** call.
+If the host cannot enforce this, leave write tools disabled.
+
+1. Prepare a classroom application. Check the host shows the room, period and purpose.
+   Decline the request. Have the host call **decline_action** with that ID.
+   Check application history is unchanged and the discarded ID cannot be confirmed.
+2. Prepare a new application and explicitly approve the displayed details.
+   Check history shows exactly one matching application. Reusing the ID must fail.
+3. Record the host, version, approval setting and observed results without tokens or personal data.
+
+The server can discard a proposal when instructed. It cannot observe a host-side denial
+on its own. Live host acceptance remains pending until both paths are observed.

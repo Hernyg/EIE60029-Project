@@ -29,6 +29,12 @@ Host, reviewer, TLS, and demo rollout configuration remains pending team confirm
 
 ## Production email delivery
 
+**Single-site demo (EIE-77, SH-06).** Both automatic and approved releases use the
+`test` launcher. It does not load the SMTP overlay, even when `smtp.json` exists.
+Trigger a synthetic reminder and verify the queued event in D. Record queue acceptance
+separately from email delivery. External delivery remains unverified until a controlled
+SMTP test confirms receipt with a synthetic account.
+
 The production launcher enables the SMTP worker when a private **smtp.json** is present in the production environment directory beside **campus.env**. Give the D service read access to the file and keep it outside the repository. The JSON fields are **host**, **port**, **tls** (starttls or implicit), **sender**, optional **username** and **password** together, and **recipients** (a mapping from D user IDs to verified mailboxes). Absence of this file leaves events queued. Changing it requires restarting D.
 
 D uses the host trust store to verify the SMTP relay certificate. It retries failed mail and unmapped recipients after a delay, suppresses expired reminders, and leaves a recorded outcome in the queue. SMTP acceptance can be uncertain if a worker stops between server acceptance and local recording. A retried message uses the same Message-ID. Verify the relay, sender and recipient directory with synthetic addresses before using the production transport.

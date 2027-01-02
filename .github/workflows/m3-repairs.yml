@@ -19,6 +19,10 @@ jobs:
           version: '0.13.7'
       - name: Start real local services with synthetic data
         working-directory: Project
+        env:
+          # The integration suite signs in repeatedly with the same synthetic accounts.
+          D_LOGIN_LIMIT: '200'
+          D_IP_LOGIN_LIMIT: '1000'
         run: |
           python d-shared/scripts/init_local.py
           docker compose build d m1 m3
