@@ -137,10 +137,13 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     needs: verify
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
     steps:
       - name: Require a production reviewer rule
         env:
-          GH_TOKEN: ${{ secrets.CAMPUS_ENV_CONFIG_TOKEN }}
+          # The repository token can read environment rules once the repository is public.
+          GH_TOKEN: ${{ secrets.CAMPUS_ENV_CONFIG_TOKEN || github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/environments/production" \
             | jq --exit-status 'any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length) > 0)'
@@ -151,7 +154,8 @@ jobs:
     runs-on: [self-hosted, linux, campus-production]
     environment: production
     concurrency:
-      group: campus-production
+      # Single public site: approved releases and rollbacks act on the same stack as main deploys.
+      group: campus-test
       cancel-in-progress: false
     timeout-minutes: 20
     steps:
@@ -169,4 +173,4 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
           CAMPUS_PUBLIC_ORIGIN: ${{ vars.CAMPUS_PUBLIC_ORIGIN }}
         working-directory: release
-        run: bash ../controller/Project/deploy/campus-release.sh production "$OPERATION" "$RELEASE_TAG"
+        run: bash ../controller/Project/deploy/campus-release.sh test "$OPERATION" "$RELEASE_TAG"

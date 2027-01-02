@@ -1,17 +1,5 @@
-body.approver-page { margin: 0; color: #21382e; background: #f4f6f1; font: 16px/1.5 system-ui, sans-serif; }
-.approver-page .topbar { background: #183b2c; color: #fff; padding: 16px max(24px, calc((100vw - 1050px) / 2)); }
-.approver-page .brand { font-size: 20px; font-weight: 700; }
-.approver-page .brand small { display: block; font-size: 12px; font-weight: 400; }
-.approver-page main { margin: 32px auto 60px; padding: 0 24px; }
-.approver-page .panel { background: #fff; border: 1px solid #dfe5dc; border-radius: 10px; padding: 24px; }
 .approver-page .preview-banner { padding: 12px 16px; border-left: 4px solid #80641e; background: #fff5d9; }
 .approver-page form { max-width: 680px; }
-.approver-page label { display: block; margin: 14px 0; font-weight: 600; }
-.approver-page select, .approver-page textarea { display: block; width: 100%; box-sizing: border-box; padding: 10px; margin: 6px 0; border: 1px solid #8c9c90; border-radius: 5px; font: inherit; }
-.approver-page button { padding: 10px 15px; border: 1px solid #28543e; border-radius: 5px; background: #28543e; color: #fff; font: inherit; cursor: pointer; }
-.approver-page button.secondary { color: #28543e; background: #fff; }
-.approver-page button:disabled { opacity: .55; cursor: not-allowed; }
-.approver-page button:focus-visible, .approver-page select:focus-visible, .approver-page textarea:focus-visible { outline: 3px solid #e4a537; outline-offset: 2px; }
 .approver-page .application-row { display: grid; }
 .approver-page .decision-form { border-top: 1px solid #dfe5dc; padding-top: 18px; margin-top: 20px; }
 .approver-page .decision-form button { margin: 0 12px 12px 0; }
@@ -20,4 +8,3 @@ body.approver-page { margin: 0; color: #21382e; background: #f4f6f1; font: 16px/
 .approver-page #approval-queue-notice[data-state="warning"], .approver-page #approval-detail [data-state="warning"]:not(:empty) { background: #fff3d6; border-color: #dfc586; color: #765312; }
 .approver-page #approval-queue-notice[data-state="error"], .approver-page #approval-detail [data-state="error"]:not(:empty) { background: #fff2ec; border-color: #e5c5bc; color: #7b3428; }
 .approver-page .decision-notice { padding: 12px; border-radius: 5px; background: #e9f4ea; border: 1px solid #abd0ad; color: #245038; }
-.approver-page footer { padding: 28px; text-align: center; color: #526350; }

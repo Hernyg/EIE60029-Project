@@ -1,6 +1,6 @@
 # D–M2 approval and working-day calendar API
 
-**Review draft · EIE-69 / EIE-71 · API v1.** Herman owns the D contract. Natalia is the M2 consumer reviewer. The approval endpoints and the same-origin M2 relay below are implemented locally on `feature/EIE-69-m2-approval-policy` and are not yet merged. The calendar section is a proposal that remains to be built.
+**EIE-69 / EIE-71 · API v1, implementation status updated 16 December 2026.** Herman owns the D contract. Natalia is the M2 consumer reviewer. The approval endpoints and same-origin M2 relay are merged into `main`. The calendar proposal near the end of this document is historical; the implemented calendar transport is documented in [D approval working calendar](d-approval-calendar.md). This update does not record approval of a production calendar dataset or pending policy exceptions.
 
 ## Decisions this contract follows
 
@@ -12,7 +12,7 @@ Recorded by Herman under [EIE-48 (9 December)](https://linear.app/eie60029-group
 - **Live authority.** At each decision D checks the approver's live permission and their room assignment (stage 1) or campus assignment (stage 2). D resolves the campus from its room catalogue. A later change to the room's stage count does not stop an authorized campus approver from acting on an existing request that still requires stage 2.
 - **Visibility.** Approvers see the pending queue, application details and decision history within their current room or campus scope.
 - **Authentication.** Reuse D's same-origin cookie and CSRF relay. D passes the user's session to M2 as a bearer credential on the server. For user-scoped calls back to D, M2 forwards that session with its own service credential. Policy reads and the calendar use the scoped service credential alone.
-- **Calendar.** Each working date counts as 24 hours in `Asia/Shanghai`. Administrators choose and maintain the Fudan calendar and decide how to handle coverage gaps.
+- **Calendar.** The original full-day proposal below was superseded technically by revisioned working intervals in `Asia/Shanghai`. Administrators still need to approve the actual Fudan intervals, source, maintenance and coverage policy.
 - **Edits and withdrawals** (M2-owned). Teachers can edit or withdraw their own pending requests. Changing the room or time restarts approval at stage 1 and takes a new snapshot of the room's current policy and revision. Teachers can withdraw their own approved bookings before they start; M2 then releases that booking's M1 restriction.
 
 Confirmed by Herman on 9 December after the first review of this draft, with the M2 side decided in the EIE-71 worktree:
@@ -102,20 +102,24 @@ Only these routes are relayed. Anything else, including M2's repair-coordination
 
 The authenticated teacher page at `/classrooms` and approver page at
 `/classrooms/approvals` map M2's application calls to the same-origin relay.
-Both pages require a running M2 service, which is being packaged in the delivery
-pipeline work.
+Both pages require a running M2 service. The delivery stack includes M2 through
+its Compose overlay; browser access still needs a healthy D relay and M2 service.
 
-## Fudan working-day calendar (remaining work)
+## Fudan working-day calendar (historical proposal)
 
-`GET /api/v1/calendars/fudan/working-days?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`, service-only with scope `calendar.working_days.read`. Not implemented.
+The proposed `GET /api/v1/calendars/fudan/working-days?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD` route and `calendar.working_days.read` scope were not implemented. D instead serves `GET /api/v1/approval-calendar` with the existing M2 service scope and a revisioned working-interval snapshot; see the [implemented transport contract](d-approval-calendar.md). The paragraphs below preserve the original proposal, not the active wire format or an approved Fudan schedule.
 
-**Decided.** Each working date counts as a full 24-hour local day in `Asia/Shanghai`, from midnight to the next midnight. A stage deadline is 24 counted hours from stage entry, skipping non-working dates. The clock restarts for each stage. Expiry is `now >= deadline`.
+**Original full-day proposal, superseded by the working-interval transport.** Each working date was to count as a full 24-hour local day in `Asia/Shanghai`, from midnight to the next midnight. The implemented calculator instead counts 24 hours within the supplied intervals; the institutional interval schedule is not approved here. The clock restarts for each stage. Expiry is `now >= deadline`.
 
 **Administrator decisions.** The authoritative calendar source, its maintenance and correction procedure, and coverage-gap behavior.
 
 **Proposed for review.** Inclusive date bounds with at most 366 days. One row per date with `date`, `is_working_day` and `kind` (`regular_workday`, `regular_rest_day`, `makeup_workday`, `holiday`), plus `calendar_id`, `time_zone` and an opaque dataset `revision`. A holiday is false even on a weekday; a make-up workday is true even on a weekend. D never fills unpublished dates from weekday defaults. Pending the administrators' gap decision, an uncovered date fails the whole request with `503 CALENDAR_INCOMPLETE` and an unloadable calendar with `503 CALENDAR_UNAVAILABLE`. M2 then blocks only transitions that need a new deadline and keeps deadlines it has already stored.
 
-## Still needs agreement
+## Historical review questions
+
+The table below records questions from the original PR #20 review. Several
+implementation actions are now complete; consult current M2 and D code and
+the calendar contract before treating a row as an open action.
 
 | Owner | Item |
 | --- | --- |

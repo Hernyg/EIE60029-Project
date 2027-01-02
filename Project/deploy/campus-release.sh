@@ -6,7 +6,6 @@ operation=$2
 release_ref=$3
 [[ $environment == test || $environment == production ]]
 [[ $operation == deploy || $operation == rollback ]]
-[[ $environment == production || $operation == deploy ]]
 [[ -n $release_ref ]]
 : "${CAMPUS_DEPLOY_ROOT:?Set the host-managed deployment directory}"
 [[ $CAMPUS_DEPLOY_ROOT == /* && $CAMPUS_DEPLOY_ROOT != / ]]
@@ -27,7 +26,8 @@ if [[ $operation == rollback ]]; then
   test -f "$release_dir/deployed"
 elif [[ ! -d $release_dir ]]; then
   staging=$(mktemp -d "$releases_dir/.stage.XXXXXXXX")
-  git archive "$sha" Project | tar -x -C "$staging"
+  # Release files are code mounted into containers (e.g. Postgres init scripts), not secrets.
+  (umask 022 && git archive "$sha" Project | tar -x -C "$staging")
   mv -- "$staging" "$release_dir"
 fi
 

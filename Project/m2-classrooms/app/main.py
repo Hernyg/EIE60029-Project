@@ -90,6 +90,7 @@ class ApplicationEvent(BaseModel):
     status: str
     approval_attempt_id: str | None
     reason: str | None
+    field_changes: dict[str, dict[str, str]] | None
 
 
 class ApplicationEventPage(BaseModel):
