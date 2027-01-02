@@ -69,8 +69,7 @@ jobs:
           set -a
           source .env
           set +a
-          # Module fixtures reset their synthetic tables. Verify the live HTTP flow
-          # separately with the more restricted runtime database role below.
+          # Fixtures reset synthetic tables as owner. HTTP tests exercise deployed M2 as m2_app.
           export M2_TEST_DATABASE_URL="postgresql+psycopg://m2_owner:$M2_OWNER_PASSWORD@127.0.0.1:55432/campus_m2"
           export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/campus-playwright"
           export TEST_D_NOTIFICATION_CAPTURE_ORIGIN=http://127.0.0.1:8000
@@ -94,7 +93,13 @@ jobs:
           (cd d-shared && uv run --locked ruff format --check ../tests)
           (cd d-shared && M3_TEST_CLASSROOM_COORDINATION=1 uv run --locked pytest -q ../tests)
           (cd m2-classrooms && node --test tests/*.test.mjs)
-      - name: Check M2 write-back with its runtime database role
+      - name: Check M2 runtime grants as m2_app
+        working-directory: Project/m2-classrooms
+        run: |
+          source ../.env
+          export M2_RUNTIME_TEST_URL="postgresql://m2_app:${M2_APP_PASSWORD:?}@127.0.0.1:55432/campus_m2"
+          uv run --locked pytest -q tests/test_runtime_grants.py
+      - name: Check M2 write-back with owner fixtures and live D and M1
         working-directory: Project
         run: |
           set -a
