@@ -1,7 +1,7 @@
 :root {
   color-scheme: light;
   --ink: #0f241b; --muted: #5d6e64; --line: #e3e9e2; --surface: #fff; --soft: #f4f7f2;
-  --brand: #1d6b4a; --brand-2: #0e4a33; --accent: #b7e46b; --ring: rgb(29 107 74 / .28);
+  --brand: #1d6b4a; --brand-2: #0e4a33; --accent: #b7e46b; --ring: var(--brand);
   --radius: 18px; --shadow: 0 1px 2px rgb(15 36 27 / .05), 0 12px 32px -12px rgb(15 36 27 / .16);
   font-family: Inter, "SF Pro Text", "Segoe UI", system-ui, sans-serif; color: var(--ink);
   background: #f3f6f1 radial-gradient(1200px 600px at 100% -10%, #dff3e3 0, transparent 60%) fixed,
