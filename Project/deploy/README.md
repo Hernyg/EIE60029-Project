@@ -1,5 +1,7 @@
 # Delivery pipeline
 
+> **Current hosting (EIE-77):** the team runs a single public site, `https://hnysted.com/campus/`, backed by the `test` stack (synthetic demo data). Pushes to `main` deploy it automatically. Approved `deploy`/`rollback` dispatches of a release tag still pass the `production` reviewer gate, but act on that same stack. The separate production stack below is not used.
+
 The [Campus delivery workflow](../../.github/workflows/campus-delivery.yml) covers assignment §§3 and 7 and the [SH-09 release decisions](../../Notes/decisions/shared-foundation-proposals.md). Every push and pull request builds D, M1, M2 and M3 on a disposable runner, provisions a fresh PostgreSQL volume, runs the four migration chains and verifies the module and cross-module tests. A failed verification job blocks the deployment jobs.
 
 ## Set up the team environments

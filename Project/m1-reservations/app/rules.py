@@ -70,3 +70,54 @@ def eligibility_error(user, room):
 def overlaps(a_start, a_end, b_start, b_end):
     """Half-open overlap. A None end means open-ended (until released)."""
     return (b_end is None or a_start < b_end) and (a_end is None or b_start < a_end)
+
+
+# ---- M1-R12 allowance ----------------------------------------------------------------------
+
+
+def round_up_to_minute(moment):
+    whole = moment.replace(second=0, microsecond=0)
+    return whole if whole == moment else whole + timedelta(minutes=1)
+
+
+def charged_interval(booking, now, grace):
+    """The part of a booking charged to the student's allowance (M1-R12 table), or None.
+
+    `grace` is the no-show time (T+15). An `upcoming` booking past T+15 is a no-show even if
+    the sweep has not recorded it yet, so only its first 15 minutes count.
+    """
+    starts, ends, status = booking["starts_at"], booking["ends_at"], booking["status"]
+    if status == "upcoming":
+        return (starts, starts + grace) if starts + grace <= now else (starts, ends)
+    if status == "checked_in":
+        return starts, ends
+    if status in ("completed", "no_show"):
+        # Early checkout and restriction endings are charged up to the next whole minute.
+        return starts, min(round_up_to_minute(booking["ended_at"]), ends)
+    if status == "cancelled" and booking["cancel_reason"] == "user":
+        # Before the start nothing is charged; after it, the minutes used (no violation).
+        cancelled = booking["cancelled_at"]
+        return (starts, min(round_up_to_minute(cancelled), ends)) if cancelled > starts else None
+    return None  # cancelled by a restriction (or, later, by D administration): free
+
+
+def busiest_window(intervals, starts_at, ends_at, span):
+    """The earliest window [x, x + span) touching [starts_at, ends_at) with the most charged
+    time, as (x, minutes). `intervals` must include the requested booking.
+
+    Charged time in a sliding window changes slope only where a window edge meets an interval
+    edge, so the maximum is reached at one of those breakpoints (M1-R12 implementation note).
+    """
+    edges = {starts_at, ends_at}
+    for begin, end in intervals:
+        edges.update((begin, end))
+    candidates = {edge - offset for edge in edges for offset in (timedelta(0), span)}
+    best = None
+    for x in sorted(c for c in candidates if starts_at - span <= c < ends_at):
+        seconds = sum(
+            max((min(end, x + span) - max(begin, x)).total_seconds(), 0) for begin, end in intervals
+        )
+        minutes = int(seconds // 60)
+        if best is None or minutes > best[1]:
+            best = (x, minutes)
+    return best

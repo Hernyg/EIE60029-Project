@@ -8,7 +8,7 @@ from threading import Event
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import insert, text
+from sqlalchemy import event, insert, text
 
 from app.clients import ApprovalSnapshot
 from app.d_policy import DRoomPolicy
@@ -1137,6 +1137,133 @@ def edit(scenario, path, version, actor="teacher", **changes):
     return scenario.call("PUT", path, actor=actor, json=body)
 
 
+@pytest.mark.parametrize(
+    "changes, expected_fields",
+    [
+        ({"room_id": "room-2"}, {"room_id"}),
+        ({"starts_at": "2027-01-06T09:30:00+08:00"}, {"starts_at"}),
+        ({"ends_at": "2027-01-06T10:30:00+08:00"}, {"ends_at"}),
+        ({"purpose": "Private revised purpose"}, {"purpose"}),
+        (
+            {"room_id": "room-2", **EDITED_TIME, "purpose": "Private revised purpose"},
+            {"room_id", "starts_at", "ends_at", "purpose"},
+        ),
+    ],
+)
+def test_edit_event_records_only_actual_old_and_new_values(scenario, changes, expected_fields):
+    scenario.room_ids.append("room-2")
+    created = scenario.call("POST", json=scenario.application).json()
+    path = "/" + created["application_id"]
+
+    response = edit(scenario, path, created["version"], **changes)
+
+    assert response.status_code == 200, response.text
+    after = response.json()
+    history = scenario.call("GET", path + "/events").json()["items"]
+    assert history[0]["field_changes"] is None
+    assert len(history) == 2
+    event = history[-1]
+    assert event["action"] == ("edited_restarted" if expected_fields - {"purpose"} else "edited")
+    assert event["application_version"] == after["version"]
+    assert set(event["field_changes"]) == expected_fields
+    for field, change in event["field_changes"].items():
+        old = scenario.application[field]
+        new = changes[field]
+        if field in {"starts_at", "ends_at"}:
+            assert datetime.fromisoformat(change["before"]) == datetime.fromisoformat(old)
+            assert datetime.fromisoformat(change["after"]) == datetime.fromisoformat(new)
+        else:
+            assert change == {"before": old, "after": new}
+    with scenario.app.state.engine.connect() as connection:
+        saved = connection.scalar(
+            text(
+                "SELECT field_changes FROM m2.application_events WHERE application_id = :id "
+                "AND action LIKE 'edited%'"
+            ),
+            {"id": created["application_id"]},
+        )
+    assert saved == event["field_changes"]
+
+
+def test_edit_event_is_absent_for_noop_stale_and_unauthorized_requests(scenario):
+    created = scenario.call("POST", json=scenario.application).json()
+    path = "/" + created["application_id"]
+    version = created["version"]
+    assert edit(scenario, path, version).status_code == 200
+    assert edit(scenario, path, version + 1, purpose="changed").json()["error"]["code"] == (
+        "STALE_APPLICATION"
+    )
+    assert edit(scenario, path, version, actor="admin", purpose="changed").status_code == 404
+    assert scenario.call("GET", path).json()["version"] == version
+    history = scenario.call("GET", path + "/events").json()["items"]
+    assert [event["action"] for event in history] == ["submitted"]
+    assert history[0]["field_changes"] is None
+    with scenario.app.state.engine.connect() as connection:
+        assert connection.scalar(text("SELECT field_changes FROM m2.application_events")) is None
+
+
+def test_edit_event_values_are_private_to_applicant(scenario):
+    created = scenario.call("POST", json=scenario.application).json()
+    path = "/" + created["application_id"]
+    response = edit(scenario, path, created["version"], purpose="Private revised purpose")
+    assert response.status_code == 200
+    applicant_event = scenario.call("GET", path + "/events").json()["items"][-1]
+    assert applicant_event["field_changes"]["purpose"] == {
+        "before": "Class",
+        "after": "Private revised purpose",
+    }
+    approver_event = scenario.call("GET", path + "/events", actor="admin").json()["items"][-1]
+    assert approver_event["action"] == "edited"
+    assert approver_event["field_changes"] is None
+    assert scenario.call("GET", path + "/events", actor="student").status_code == 404
+    scenario.room_ids.remove("room-1")
+    assert scenario.call("GET", path + "/events", actor="admin").status_code == 404
+
+
+@pytest.mark.parametrize("scenario", [ScriptedDeadline(24, None)], indirect=True)
+def test_failed_edit_rolls_back_field_changes_and_application(scenario):
+    created = scenario.call("POST", json=scenario.application).json()
+    path = "/" + created["application_id"]
+    response = edit(scenario, path, created["version"], **EDITED_TIME)
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "DEADLINE_UNAVAILABLE"
+    assert scenario.call("GET", path).json()["version"] == created["version"]
+    actions = [event["action"] for event in scenario.call("GET", path + "/events").json()["items"]]
+    assert actions == ["submitted"]
+
+
+def test_edit_rolls_back_update_and_version_when_audit_insert_fails(scenario):
+    created = scenario.call("POST", json=scenario.application).json()
+    path = "/" + created["application_id"]
+    observed_update = []
+    engine = scenario.app.state.engine
+
+    def fail_edit_event_insert(connection, _cursor, statement, _parameters, _context, _many):
+        if statement.lstrip().lower().startswith("insert") and "application_events" in statement:
+            observed_update.append(
+                connection.execute(
+                    text("SELECT purpose, version FROM m2.applications WHERE application_id = :id"),
+                    {"id": created["application_id"]},
+                ).one()
+            )
+            raise RuntimeError("synthetic edit-event insert failure")
+
+    event.listen(engine, "before_cursor_execute", fail_edit_event_insert)
+    try:
+        with pytest.raises(RuntimeError, match="synthetic edit-event insert failure"):
+            edit(scenario, path, created["version"], purpose="Revised seminar")
+    finally:
+        event.remove(engine, "before_cursor_execute", fail_edit_event_insert)
+
+    assert observed_update == [("Revised seminar", created["version"] + 1)]
+    after = scenario.call("GET", path).json()
+    assert after["purpose"] == created["purpose"]
+    assert after["version"] == created["version"]
+    history = scenario.call("GET", path + "/events").json()["items"]
+    assert [item["action"] for item in history] == ["submitted"]
+    assert history[0]["field_changes"] is None
+
+
 def test_purpose_edit_keeps_the_current_stage_and_deadline(scenario):
     path = scenario.advance_to_level_two()
     before = scenario.call("GET", path).json()
@@ -1150,8 +1277,11 @@ def test_purpose_edit_keeps_the_current_stage_and_deadline(scenario):
     assert after["purpose"] == "Revised seminar"
     assert after["stage_deadline"] == before["stage_deadline"]
     assert after["version"] == before["version"] + 1
-    actions = [item["action"] for item in scenario.call("GET", path + "/events").json()["items"]]
-    assert actions[-1] == "edited"
+    events = scenario.call("GET", path + "/events").json()["items"]
+    assert events[-1]["action"] == "edited"
+    assert events[-1]["field_changes"] == {
+        "purpose": {"before": "Class", "after": "Revised seminar"}
+    }
     assert scenario.writes == []
     with scenario.app.state.engine.connect() as connection:
         stages, revision = connection.execute(

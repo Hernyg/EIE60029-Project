@@ -1,16 +1,22 @@
 """Real M1 source restrictions and M3 UI; does not claim a running M2 workflow."""
 
+import os
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import httpx2 as httpx
+import pytest
 from playwright.sync_api import expect, sync_playwright
 from test_d_m3 import load_config
 from test_m3_m1 import ROOM, next_slot
 
 
 def test_classroom_block_is_visible_and_only_its_owner_can_release_it():
+    # With M2 coordination on, M3 asks M2 to reconcile and refuses an M1 block M2 never
+    # approved; test_m3_m2_start covers that stack.
+    if os.getenv("M3_TEST_CLASSROOM_COORDINATION"):
+        pytest.skip("Covers M3 without M2 coordination")
     config = load_config()
     origin = f"http://127.0.0.1:{config.get('D_PORT') or 8000}"
     m1 = f"http://127.0.0.1:{config.get('M1_PORT') or 8001}/api/v1"

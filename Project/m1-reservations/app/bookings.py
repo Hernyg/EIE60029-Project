@@ -7,6 +7,7 @@ Check order follows M1-R12 in Notes/requirements/m1-seat-booking.md; checks not 
 import hashlib
 import json
 from datetime import UTC, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -27,9 +28,9 @@ MAX_SEARCH_SPAN = timedelta(hours=24)
 
 
 class Bookings:
-    def __init__(self, engine, settings, clock, directory):
+    def __init__(self, engine, settings, clock, directory, bans):
         self.engine, self.settings, self.clock = engine, settings, clock
-        self.directory = directory
+        self.directory, self.bans = directory, bans
 
     def grace(self):
         """No check-in by starts_at + grace makes a booking a no-show (M1-R07)."""
@@ -199,6 +200,9 @@ class Bookings:
                 original = self.replay(conn, user, idempotency_key, digest)
             if original is not None:
                 return 200, original
+        # M1-R12 check order: a ban is reported before any other rule (EIE-73, M1-R11).
+        with self.engine.connect() as conn:
+            self.bans.refuse_if_banned(conn, user, self.clock())
         starts_at, ends_at = payload.starts_at, payload.ends_at
         with self.engine.connect() as conn:
             seat = (
@@ -294,6 +298,39 @@ class Bookings:
                 "ACTIVE_BOOKING_LIMIT",
                 "You already hold the maximum number of bookings.",
                 {"limit": self.settings.max_active_bookings, "active": len(own)},
+            )
+        self.check_allowance(conn, user, starts_at, ends_at, now)
+
+    def check_allowance(self, conn, user, starts_at, ends_at, now):
+        """M1-R12: every 24-hour window holds at most allowance_minutes of charged time,
+        counting this booking. Runs under the per-user lock, so simultaneous requests from one
+        student are checked one after another. Applies to everyone while P-05 is open."""
+        span = timedelta(hours=self.settings.allowance_window_hours)
+        rows = (
+            conn.execute(
+                text("""SELECT status, starts_at, ends_at, ended_at, cancelled_at, cancel_reason
+                  FROM m1.bookings
+                  WHERE user_id = :user AND starts_at < :until AND ends_at > :since"""),
+                {"user": user["id"], "since": starts_at - span, "until": ends_at + span},
+            )
+            .mappings()
+            .all()
+        )
+        charged = [rules.charged_interval(row, now, self.grace()) for row in rows]
+        intervals = [interval for interval in charged if interval] + [(starts_at, ends_at)]
+        window, minutes = rules.busiest_window(intervals, starts_at, ends_at, span)
+        limit = self.settings.allowance_minutes
+        if minutes > limit:
+            local = ZoneInfo(self.settings.time_zone)
+            raise Error(
+                409,
+                "ALLOWANCE_EXCEEDED",
+                f"This booking would take you over {limit} minutes in 24 hours.",
+                {
+                    "window_starts_at": window.astimezone(local).isoformat(),
+                    "minutes_in_window": minutes,
+                    "limit_minutes": limit,
+                },
             )
 
     def check_seat(self, conn, seat, starts_at, ends_at, now):

@@ -1,8 +1,10 @@
 # EIE-71 / EIE-48 — M2 response to M3 consumer review
 
-7 December 2026. **Proposal for Natalia, Ayman, Herman and Javid; not an approved
-cross-module contract.** The default M2 verifier rejects all repair coordination
-requests. The changes below do not establish service authentication.
+7 December 2026, with implementation-status notes updated 16 December.
+**Proposal for Natalia, Ayman, Herman and Javid; not an approved
+cross-module contract.** M2 now implements M3 service-token and delegated
+technician-session checks, but missing credentials and unavailable D verification
+still fail closed. The cancellation feature flag remains off by default.
 
 ## Conflict pages and confirmation
 
@@ -41,17 +43,20 @@ body returns 409. M2 never writes or releases `M3_REPAIR`.
 
 ## Decisions required before live integration
 
-1. **Herman and Ayman — authentication:** define a trusted M3 service identity
-   and delegated technician proof, how M2 verifies the ticket, room, interval,
-   current assignment and explicit confirmation, and which failures mean 401,
-   403 or 503. Caller-supplied headers or a service token alone are insufficient.
-   The verifier must authorize each GET and POST for the specific scope.
-2. **Herman and Ayman — expired session recovery:** after an authorized POST
-   commits its intent, M2's worker may finish that same saved operation without
-   a live technician session. A later GET or repeat POST needs a newly verified
-   authorized M3 service/delegation context, or an explicitly approved
-   service-only recovery privilege limited to that operation. Decide which;
-   do not reuse an expired user token.
+1. **Herman and Ayman — authentication acceptance:** review the implemented M3
+   service identity and D delegated technician-role check. M2 verifies the named
+   room and interval against active M3 repair protection; M3 must verify the
+   technician's current ticket assignment and explicit confirmation before calling
+   M2. Confirm that ownership boundary and the final 401/403/503 semantics, then
+   repeat the isolated live cancellation flow on the reviewed release target.
+   A service token alone does not
+   authorize a technician-scoped command.
+2. **Herman and Ayman — expired session recovery review:** after an authorized
+   POST commits its intent, M2's worker may finish that saved operation without
+   a live technician session. The implemented status GET accepts the M3 service
+   credential alone; repeat POST still verifies a technician session. Confirm
+   whether this service-only recovery scope and its access after technician
+   reassignment are acceptable. M2 does not reuse an expired user token.
 3. **Natalia and Ayman — operation retention:** propose retaining pending
    operations until resolved and confirmed results for at least 90 days (or
    the longer agreed audit period). No deletion or automatic timeout is
@@ -62,9 +67,11 @@ body returns 409. M2 never writes or releases `M3_REPAIR`.
    disappears, but already released classroom applications cannot be restored
    automatically. Define whether abort must wait for reconciliation or use a
    separate compensating workflow, and who alerts affected applicants.
-5. **Javid — M1 readiness:** confirm deployment of `M2_REPAIR_CANCELLED` and
-   its tombstone/idempotency behavior before enabling M2's feature flag.
-   Local `main` still lacks the release reason from PR #18.
+5. **Javid — M1 deployment readiness:** PR #18 and the `M2_REPAIR_CANCELLED`
+   release reason are in `main` and the M1 public contract. Confirm the actual
+   demo or production service includes its tombstone/idempotency behavior before
+   enabling M2's feature flag.
 6. **Natalia and Ayman — acceptance:** approve the query/JSON names, error
    codes, response status semantics and M3's complete-page warning flow.
-   Shared notification and audit delivery still need Herman's public interfaces.
+   D now exposes shared notification and audit intake; event ownership, payload
+   mapping, delivery retries and acceptance still need affected-owner review.

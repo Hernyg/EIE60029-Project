@@ -1,5 +1,6 @@
 import logging
 from dataclasses import replace
+from datetime import UTC
 from uuid import uuid4
 
 from sqlalchemy import any_, func, literal, or_, select
@@ -156,6 +157,10 @@ class Workflow:
                 .all()
             )
             total = connection.scalar(select(func.count()).select_from(events).where(scope))
+        if application["applicant_id"] != actor.id:
+            # Prior purpose text and superseded room/time requests are private to
+            # the applicant; live approver authority still permits decision history.
+            items = [{**item, "field_changes": None} for item in items]
         return {"items": items, "total": total, "limit": limit, "offset": offset}
 
     def list(self, actor, token, limit, offset, room_id, stage, include_completed=False):
@@ -381,6 +386,14 @@ class Workflow:
                 )
                 if not restart and request.purpose == row["purpose"]:
                     return row
+                field_changes = {}
+                for field in ("room_id", "starts_at", "ends_at", "purpose"):
+                    before, after = row[field], getattr(request, field)
+                    if before != after:
+                        if field in ("starts_at", "ends_at"):
+                            before = before.astimezone(UTC).isoformat()
+                            after = after.astimezone(UTC).isoformat()
+                        field_changes[field] = {"before": before, "after": after}
                 values = {"purpose": request.purpose}
                 if restart:
                     # A room or time change is a new request: current policy, stage 1.
@@ -400,7 +413,11 @@ class Workflow:
                 else:
                     self.require_open_stage(repository)
                 repository.change(**values)
-                repository.audit("edited_restarted" if restart else "edited", row["status"])
+                repository.audit(
+                    "edited_restarted" if restart else "edited",
+                    row["status"],
+                    field_changes=field_changes,
+                )
                 return repository.row
         except StageExpired as error:
             self.expire_after(application_id, error)
