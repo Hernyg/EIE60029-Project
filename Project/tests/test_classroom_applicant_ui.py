@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import pytest
 from playwright.sync_api import expect, sync_playwright
 from test_d_m3 import load_config
 from test_m3_m1 import next_slot
@@ -27,7 +28,8 @@ def submit_application(page, purpose, start, end):
     return detail
 
 
-def test_teacher_creates_edits_and_withdraws_through_the_shared_browser_relay():
+@pytest.mark.parametrize("prefix", ["", "/campus"])
+def test_teacher_creates_edits_and_withdraws_through_the_shared_browser_relay(prefix):
     config = load_config()
     origin = f"http://127.0.0.1:{config.get('D_PORT') or 8000}"
     start = next_slot(datetime.now(UTC))
@@ -38,11 +40,44 @@ def test_teacher_creates_edits_and_withdraws_through_the_shared_browser_relay():
         browser = playwright.chromium.launch()
         try:
             page = browser.new_page(timezone_id="America/New_York")
+            if prefix:
+                # Reproduce the public proxy's literal API rewrite in both JS bundles.
+                def prefix_api(route):
+                    response = route.fetch()
+                    route.fulfill(
+                        response=response,
+                        body=response.text().replace("/api/v1/", f"{prefix}/api/v1/"),
+                    )
+
+                page.route("**/*.js", prefix_api)
+                page.route(
+                    f"{origin}{prefix}/api/**",
+                    lambda route: route.continue_(url=route.request.url.replace(prefix, "", 1)),
+                )
+
             page.goto(f"{origin}/classrooms")
             expect(page).to_have_url(f"{origin}/")
             sign_in(page, config, "TEACHER")
-            page.get_by_role("link", name="Classrooms", exact=True).click()
+            with page.expect_response(lambda r: "applications?limit=20&offset=0" in r.url) as queue:
+                page.get_by_role("link", name="Classrooms", exact=True).click()
+            assert queue.value.status == 200, queue.value.url
             expect(page).to_have_url(f"{origin}/classrooms")
+
+            if prefix:
+                # Force one transient failure and let Retry hit the real D relay.
+                queue_url = f"{origin}{prefix}/api/v1/classrooms/applications?limit=20&offset=0"
+                page.route(queue_url, lambda route: route.fulfill(status=503, json={}), times=1)
+                page.reload()
+                expect(
+                    page.get_by_role("button", name="Retry loading applications")
+                ).to_be_visible()
+                with page.expect_response(
+                    lambda r: "applications?limit=20&offset=0" in r.url
+                ) as retry:
+                    page.get_by_role("button", name="Retry loading applications").click(
+                        timeout=5000
+                    )
+                assert retry.value.status == 200
 
             detail = submit_application(page, purpose, start, end)
             detail.get_by_role("button", name="Edit application").click()

@@ -455,6 +455,9 @@ async function start() {
     csrfToken = (await api("/api/v1/auth/csrf")).csrf_token;
     me = await api("/api/v1/auth/me");
     $("identity").textContent = me.identifier;
+    $("rooms-link").hidden = !me.permissions.includes("catalogue.room.read");
+    $("bookings-link").hidden = !hasRole(["student", "teacher", "administrator"]) &&
+      !me.permissions.includes("reservations.operations.read");
     const canReport = hasRole(REPORTERS);
     const seesAll = hasRole(DISPATCHERS);
     $("report-panel").hidden = !canReport;

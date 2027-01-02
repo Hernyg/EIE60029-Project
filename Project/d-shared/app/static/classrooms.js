@@ -14,7 +14,8 @@ async function request(path, options = {}) {
 
 const clients = {
   request: (path, options) => request(
-    path.replace(/^\/api\/v1\/applications/, "/api/v1/classrooms/applications"), options,
+    // Preserve the mount prefix already present in the deployed M2 client.
+    path.replace(/(\/api\/v1)\/applications(?=[/?]|$)/, "$1/classrooms/applications"), options,
   ),
   roomRequest: request,
 };

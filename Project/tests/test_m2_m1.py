@@ -9,7 +9,6 @@ import pytest
 from test_d_m3 import load_config
 from test_m3_m1 import next_slot
 
-ROOM = "room-demo-201"  # Synthetic two-stage classroom in D.
 COORDINATION = "repair-coordination"
 
 
@@ -34,7 +33,8 @@ def login(client, config, role):
     return bearer(expect(response, 200)["access_token"])
 
 
-def test_classroom_approval_writes_seat_sources_and_withdrawal_preserves_repair():
+@pytest.mark.parametrize("room, stages", [("room-demo-101", 1), ("room-demo-201", 2)])
+def test_classroom_approval_writes_seat_sources_and_withdrawal_preserves_repair(room, stages):
     config = load_config()
     base = "http://127.0.0.1:{}/api/v1"
     with (
@@ -50,7 +50,7 @@ def test_classroom_approval_writes_seat_sources_and_withdrawal_preserves_repair(
         student = login(d, config, "STUDENT")
         start = next_slot(datetime.now(UTC))
         window = {
-            "room_id": ROOM,
+            "room_id": room,
             "starts_at": start.isoformat(),
             "ends_at": (start + timedelta(hours=1)).isoformat(),
         }
@@ -70,7 +70,10 @@ def test_classroom_approval_writes_seat_sources_and_withdrawal_preserves_repair(
             assert application["status"] == "pending_level_1"
             return f"applications/{application['application_id']}"
 
-        assert all(seat["reservable"] for seat in seats())
+        baseline = seats()
+        # D seeds Room 101 Seat 04 out of service. It must never become available.
+        assert sum(s["reservable"] for s in baseline) == (3 if stages == 1 else 4)
+        assert all(s["reservable"] == s["active"] for s in baseline)
         rejected = apply()
         result = m2.post(
             f"{rejected}/reject",
@@ -78,15 +81,18 @@ def test_classroom_approval_writes_seat_sources_and_withdrawal_preserves_repair(
             json={"stage": 1, "reason": "Test rejection"},
         )
         assert expect(result, 200)["status"] == "rejected"
-        assert all(seat["reservable"] for seat in seats())
+        assert seats() == baseline
 
         application = apply()
         stage_one = m2.post(f"{application}/approve", headers=room_approver, json={"stage": 1})
-        assert expect(stage_one, 200)["status"] == "pending_level_2"
-        assert all(seat["reservable"] for seat in seats())
-
-        stage_two = m2.post(f"{application}/approve", headers=campus_approver, json={"stage": 2})
-        approved = expect(stage_two, 200)
+        approved = expect(stage_one, 200)
+        if stages == 2:
+            assert approved["status"] == "pending_level_2"
+            assert seats() == baseline
+            stage_two = m2.post(
+                f"{application}/approve", headers=campus_approver, json={"stage": 2}
+            )
+            approved = expect(stage_two, 200)
         assert approved["status"] == "approved"
         attempt_id = approved["approval_attempt_id"]
         assert attempt_id
@@ -118,7 +124,7 @@ def test_classroom_approval_writes_seat_sources_and_withdrawal_preserves_repair(
                 repair_path,
                 headers=repair_headers,
                 json={
-                    "room_id": ROOM,
+                    "room_id": room,
                     "starts_at": window["starts_at"],
                     "on_booking_conflict": "keep",
                 },
@@ -145,7 +151,7 @@ def test_classroom_approval_writes_seat_sources_and_withdrawal_preserves_repair(
                 m1.delete(repair_path, headers=repair_headers, params={"reason": "M3_CANCELLED"}),
                 204,
             )
-        assert all(seat["reservable"] for seat in seats())
+        assert seats() == baseline
 
 
 def test_repair_cancellation_requires_protection_and_recovers_a_confirmed_result():

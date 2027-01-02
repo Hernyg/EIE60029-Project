@@ -23,6 +23,13 @@ def log_in(page, origin, identifier, password):
     page.get_by_label("Login number").fill(identifier)
     page.get_by_label("Password", exact=True).fill(password)
     page.get_by_role("button", name="Log in", exact=True).click()
+    if identifier == "DEMO-TECHNICIAN-001":
+        expect(page).to_have_url(f"{origin}/repairs")
+        expect(page.get_by_role("heading", name="Repair tickets")).to_be_visible()
+        for label in ("Rooms", "Seat bookings"):
+            expect(page.get_by_role("link", name=label, exact=True)).to_be_hidden()
+        assert page.request.get(f"{origin}/api/v1/rooms").status == 403
+        return
     expect(page.get_by_role("heading", name="Room catalogue")).to_be_visible()
     page.goto(f"{origin}/repairs")
 
@@ -220,3 +227,14 @@ def test_changed_booking_conflicts_require_a_fresh_browser_confirmation():
             requester.get_by_role("button", name="Accept repair").click()
             expect(requester.locator("#detail")).to_contain_text("Closed")
             browser.close()
+
+
+def test_technician_lands_on_assigned_repairs():
+    config = load_config()
+    origin = f"http://127.0.0.1:{config.get('D_PORT') or 8000}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1920, "height": 1080})
+        log_in(page, origin, "DEMO-TECHNICIAN-001", config["D_SEED_PASSWORD"])
+        expect(page.locator("#list-title")).to_have_text("Assigned to me")
+        browser.close()
