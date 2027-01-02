@@ -227,11 +227,6 @@ def test_technician_browser_shows_room_in_list_and_detail(owner, database_urls, 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page()
-            page.goto(origin)
-            page.get_by_label("Login number").fill("DEMO-TECHNICIAN-001")
-            page.get_by_label("Password", exact=True).fill(PASSWORD)
-            page.get_by_role("button", name="Log in", exact=True).click()
-            expect(page.get_by_role("heading", name="Room catalogue")).to_be_visible()
             room_requests = []
 
             def record_room_request(request):
@@ -241,7 +236,11 @@ def test_technician_browser_shows_room_in_list_and_detail(owner, database_urls, 
                     room_requests.append(request.url)
 
             page.on("request", record_room_request)
-            page.goto(origin + "/repairs")
+            page.goto(origin)
+            page.get_by_label("Login number").fill("DEMO-TECHNICIAN-001")
+            page.get_by_label("Password", exact=True).fill(PASSWORD)
+            page.get_by_role("button", name="Log in", exact=True).click()
+            expect(page).to_have_url(origin + "/repairs")
             expect(page.locator("#list-title")).to_have_text("Assigned to me")
             expect(page.locator("#tickets")).to_contain_text("Study Room 201 (Demo Building A)")
             page.get_by_role("button", name="View ticket ticket-201").click()

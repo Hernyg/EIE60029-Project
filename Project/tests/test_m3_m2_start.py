@@ -90,7 +90,7 @@ def test_m3_starts_only_after_m2_confirms_classroom_release():
                 page = browser.new_page()
                 page.goto(origin)
                 sign_in(page, config, "TECHNICIAN")
-                page.get_by_role("link", name="Repairs", exact=True).click()
+                browser_expect(page).to_have_url(f"{origin}/repairs")
                 page.get_by_role("row", name=description).get_by_role("button", name="View").click()
                 page.get_by_label("Expected completion (Shanghai time)").fill(
                     (now.astimezone(SHANGHAI) + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M")

@@ -94,13 +94,20 @@ async function loadRooms() {
 
 async function showAccount() {
   const me = await api("/api/v1/auth/me");
+  const canReadRooms = me.permissions.includes("catalogue.room.read");
+  if (!me.password_change_required && !canReadRooms && me.roles.includes("technician")) {
+    window.location.replace($("repairs-link").href);
+    return;
+  }
   $("identity").textContent = me.identifier;
   administrationLink.hidden = me.password_change_required ||
     !me.permissions?.some((permission) => ["catalogue.manage", "rbac.roles.manage"].includes(permission));
   $("login-panel").hidden = true;
   $("account").hidden = false;
   $("repairs-link").hidden = me.password_change_required;
-  $("bookings-link").hidden = me.password_change_required;
+  $("bookings-link").hidden = me.password_change_required ||
+    !(me.roles.some(role => ["student", "teacher", "administrator"].includes(role)) ||
+      me.permissions.includes("reservations.operations.read"));
   $("classrooms-link").hidden = me.password_change_required
     || !me.permissions.includes("classroom.application.submit");
   $("classroom-approvals-link").hidden = me.password_change_required

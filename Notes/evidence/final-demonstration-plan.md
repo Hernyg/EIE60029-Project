@@ -14,3 +14,14 @@ The [assignment §§3–7](../assignment/assignment-brief.en.md) require a live 
 For each demonstration, link the requirement to code, a test, the pull request approval and the deployed revision. The team still needs to assign demo operators and record deployment windows, approval and rollback ownership. See the [shared decisions](../decisions/shared-decisions.md).
 
 For coursework, record the D ownership decision and actual team rationale, outcomes of human review, meaningful AI test failures and ethics decisions. Participants can use incidents such as private booking-history access, booking displacement, scoped approvals and mistaken no-show correction. Each author should explain their personal contribution and cite evidence using synthetic identifiers where possible. See the [project rules](../../AGENTS.md).
+
+## 2 January rehearsal checklist
+
+See [the acceptance matrix, rehearsal evidence and post-merge runbook](january-demo-rehearsal.md). Checks below apply only to the stated environment.
+
+- [x] Disposable deployment, local push gate and negative gate, populated schema upgrade, approved local release and rollback
+- [x] Local teacher queue and Retry under simulated API rewriting, technician landing and catalogue denial
+- [x] Isolated 101 and 201 decisions, source-specific release, coordinated repairs and independent blocks
+- [x] Synthetic MCP stdio confirmation and withdrawal, queue replay and local calendar deadline
+- [ ] Review and merge, verify the deployed test SHA, retest both roles and approved synthetic flows behind the public proxy
+- [ ] Verify the real conversational host, presentation layout, keyboard and network preflight, operators and live section 7 run
